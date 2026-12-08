@@ -1,5 +1,6 @@
 // Sets the theme before the page paints: the choice remembered in
-// this browser when there is one, otherwise the system preference.
+// this browser (light, dark or system) when there is one, otherwise
+// the system preference.
 // Kept as its own file because the playground's content security
 // policy allows only scripts served from this server.
 (function () {
