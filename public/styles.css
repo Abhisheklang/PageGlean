@@ -35,6 +35,24 @@
     border-top: 1px solid var(--line);
     margin: 28px 0;
   }
+  .tabs {
+    display: flex;
+    gap: 4px;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 24px;
+  }
+  .tabs button {
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--muted);
+    padding: 8px 14px;
+    font-size: 1rem;
+  }
+  .tabs button[aria-selected="true"] {
+    color: var(--ink);
+    border-bottom-color: var(--ink);
+  }
   form {
     display: flex;
     flex-wrap: wrap;
@@ -42,6 +60,42 @@
     align-items: end;
   }
   .field { flex: 1 1 420px; }
+  .field-small { flex: 0 1 140px; }
+  .field-check {
+    flex: 0 1 auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-bottom: 10px;
+  }
+  .field-check label { margin-bottom: 0; }
+  textarea,
+  input[type="number"] {
+    width: 100%;
+    padding: 10px 12px;
+    font: inherit;
+    font-size: 1rem;
+    color: var(--ink);
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 3px;
+  }
+  textarea:focus,
+  input[type="number"]:focus {
+    outline: 2px solid var(--ink);
+    outline-offset: 1px;
+  }
+  ul.url-list,
+  ul.failures {
+    margin: 0 0 16px;
+    padding-left: 20px;
+  }
+  ul.url-list li,
+  ul.failures li {
+    margin: 4px 0;
+    word-break: break-all;
+  }
+  ul.url-list a { color: var(--ink); }
   label {
     display: block;
     font-size: 0.9rem;
