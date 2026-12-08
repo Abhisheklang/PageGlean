@@ -12,6 +12,13 @@ export interface FetchedPage {
   body: string;
 }
 
+export interface FetchedBytes {
+  status: number;
+  finalUrl: string;
+  contentType: string;
+  bytes: Buffer;
+}
+
 // One entry per validation a fetch performs, reported to an optional
 // trace callback: the URL about to be fetched, which redirect hop it
 // is, and whether the address guard allowed it. Privacy mode uses this
@@ -189,8 +196,8 @@ function fetchError(url: URL): ScrapeError {
 // after being downloaded and decompressed in full. Bytes are counted as
 // they arrive, after decompression, which is the size the response
 // actually expands to.
-async function readBodyWithLimit(response: Response, maxBodyBytes: number): Promise<string> {
-  if (!response.body) return '';
+async function readBodyWithLimit(response: Response, maxBodyBytes: number): Promise<Buffer> {
+  if (!response.body) return Buffer.alloc(0);
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -208,9 +215,7 @@ async function readBodyWithLimit(response: Response, maxBodyBytes: number): Prom
     }
     chunks.push(value);
   }
-  return new TextDecoder('utf-8', { fatal: false }).decode(
-    Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))),
-  );
+  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)));
 }
 
 // Fetches a URL by hand so every step stays visible: each hop goes through
@@ -218,13 +223,14 @@ async function readBodyWithLimit(response: Response, maxBodyBytes: number): Prom
 // only the addresses validation approved, and the body is capped while it
 // streams in. Error messages stay generic on purpose: the platform error
 // underneath can name internal addresses and ports, and callers never see
-// it.
-export async function fetchGuarded(
+// it. This raw form returns the body as bytes; fetchGuarded below decodes
+// it as text for the callers that read pages.
+export async function fetchGuardedBytes(
   rawUrl: string,
   config: AppConfig,
   env: NodeJS.ProcessEnv = process.env,
   trace?: FetchTrace,
-): Promise<FetchedPage> {
+): Promise<FetchedBytes> {
   const deadline = Date.now() + config.fetchTimeoutMs;
   let current = rawUrl;
 
@@ -304,9 +310,9 @@ export async function fetchGuarded(
         );
       }
 
-      let body: string;
+      let bytes: Buffer;
       try {
-        body = await readBodyWithLimit(response, config.maxBodyBytes);
+        bytes = await readBodyWithLimit(response, config.maxBodyBytes);
       } catch (error) {
         if (error instanceof ScrapeError) throw error;
         throw signal.aborted ? timeoutError(config) : fetchError(url);
@@ -316,7 +322,7 @@ export async function fetchGuarded(
         status: response.status,
         finalUrl: url.toString(),
         contentType: response.headers.get('content-type') ?? '',
-        body,
+        bytes,
       };
     } finally {
       await close();
@@ -324,4 +330,22 @@ export async function fetchGuarded(
   }
 
   throw new ScrapeError('FETCH_FAILED', 'The page could not be fetched. Try again.', 502);
+}
+
+// The text form of the guarded fetch: the same fetch, with the body
+// decoded as UTF-8 (undecodable bytes become replacement characters,
+// as they did when the body was read as text directly).
+export async function fetchGuarded(
+  rawUrl: string,
+  config: AppConfig,
+  env: NodeJS.ProcessEnv = process.env,
+  trace?: FetchTrace,
+): Promise<FetchedPage> {
+  const fetched = await fetchGuardedBytes(rawUrl, config, env, trace);
+  return {
+    status: fetched.status,
+    finalUrl: fetched.finalUrl,
+    contentType: fetched.contentType,
+    body: new TextDecoder('utf-8', { fatal: false }).decode(fetched.bytes),
+  };
 }

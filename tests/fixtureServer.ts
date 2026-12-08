@@ -50,6 +50,35 @@ const SLOW_HTML = `<!doctype html>
 <p>${'A deliberately slow page for the concurrency tests. '.repeat(12)}</p>
 </article></main></body></html>`;
 
+// A tiny valid WAV file, generated in code: a tenth of a second of a
+// 440 Hz tone, mono, 16-bit samples at 8000 Hz. It exists so the
+// media transcription tests can serve a real audio file without
+// checking a binary into the repository.
+export function tinyWavBytes(): Buffer {
+  const sampleRate = 8000;
+  const samples = 800;
+  const dataBytes = samples * 2;
+  const buffer = Buffer.alloc(44 + dataBytes);
+  buffer.write('RIFF', 0, 'ascii');
+  buffer.writeUInt32LE(36 + dataBytes, 4);
+  buffer.write('WAVE', 8, 'ascii');
+  buffer.write('fmt ', 12, 'ascii');
+  buffer.writeUInt32LE(16, 16);
+  buffer.writeUInt16LE(1, 20); // PCM
+  buffer.writeUInt16LE(1, 22); // mono
+  buffer.writeUInt32LE(sampleRate, 24);
+  buffer.writeUInt32LE(sampleRate * 2, 28);
+  buffer.writeUInt16LE(2, 32);
+  buffer.writeUInt16LE(16, 34);
+  buffer.write('data', 36, 'ascii');
+  buffer.writeUInt32LE(dataBytes, 40);
+  for (let index = 0; index < samples; index += 1) {
+    const value = Math.round(Math.sin((2 * Math.PI * 440 * index) / sampleRate) * 8000);
+    buffer.writeInt16LE(value, 44 + index * 2);
+  }
+  return buffer;
+}
+
 export function startFixtureServer(options: FixtureOptions = {}): Promise<FixtureServer> {
   const stats = { slowHits: 0, slowMaxConcurrent: 0 };
   const externalBaseUrl = options.externalBaseUrl ?? 'https://example.com';
@@ -172,6 +201,11 @@ export function startFixtureServer(options: FixtureOptions = {}): Promise<Fixtur
       response.end(
         Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64'),
       );
+      return;
+    }
+    if (path === '/media.wav') {
+      response.writeHead(200, { 'content-type': 'audio/wav' });
+      response.end(tinyWavBytes());
       return;
     }
     if (path === '/redirect') {
