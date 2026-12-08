@@ -4,7 +4,7 @@ PageGlean is a web scraping tool that turns web pages into clean markdown and st
 
 You give it a URL. It fetches the page, removes navigation, footers, cookie banners and other boilerplate, and returns the main content as markdown, together with the page title, description, links, and a receipt that shows how many tokens the markdown uses compared with the raw HTML. Pages that need JavaScript are rendered in a headless browser when the first fetch comes back with too little text.
 
-Beyond one page, PageGlean can crawl a site, map a site's URLs without scraping them, scrape a list of URLs as one batch job, search the web and return the full content of the hits, and turn uploaded PDF, HTML and text files into markdown. It can also pull structured fields out of a page against a schema you supply, compare the same fields across several sites, watch a page for changes, and run crawls and checks on a schedule. Every scrape is kept in a local snapshot archive, so an old result can be read back without fetching the page again.
+Beyond one page, PageGlean can crawl a site, map a site's URLs without scraping them, scrape a list of URLs as one batch job, search the web and return the full content of the hits, and turn uploaded PDF, HTML and text files into markdown. It can also pull structured fields out of a page against a schema you supply, infer a schema from a page's own structured data, accept the fields described in plain words instead of a schema, compare the same fields across several sites, watch a page for changes, and run crawls and checks on a schedule. Every scrape is kept in a local snapshot archive, so an old result can be read back without fetching the page again. With a language model provider configured by the operator, some of these features can use it, as described under [Language model features](#language-model-features); without one, each of them either works deterministically or says plainly that a provider is needed. A command line and a TypeScript SDK are included.
 
 PageGlean runs as a web app with an HTTP API. You can self-host it with Docker, or run it directly with Node.
 
@@ -30,6 +30,11 @@ PageGlean runs as a web app with an HTTP API. You can self-host it with Docker, 
 - [Streaming results](#streaming-results)
 - [MCP server](#mcp-server)
 - [Embeddings](#embeddings)
+- [Language model features](#language-model-features)
+- [Media transcription](#media-transcription)
+- [Playground](#playground)
+- [Command line](#command-line)
+- [TypeScript SDK](#typescript-sdk)
 - [Safety and politeness](#safety-and-politeness)
 - [Configuration](#configuration)
 - [Development](#development)
@@ -79,7 +84,7 @@ The response is JSON. The fields are described in the next section. A worked exa
 
 The body must be a JSON object with a url field and any of the options described below, at most 32 KB. Bodies with fields the API does not define are refused with a 400. Errors are JSON too, with a code, a message written for the person calling, and a request ID that matches the X-Request-Id response header.
 
-The web page at / does the same thing in a browser, with tabs for scrape, crawl, map, batch, extract and keys: paste a URL and read the markdown and the receipt.
+The web page at / does the same thing in a browser, with tabs for scrape, crawl, map, batch, extract, endpoints and keys: paste a URL and read the markdown and the receipt. See [Playground](#playground) for its schema builder, code snippets and shareable links.
 
 The other endpoints share the same error shape and the same safety rules. Their request bodies are capped at 256 KB.
 
@@ -138,7 +143,7 @@ curl -X POST http://localhost:3000/api/extract \
 
 The schema is a JSON object with `type: "object"` and a `fields` map. Each field has a `type`: `string`, `number`, `boolean`, `array` (with an `items` type of string, number or boolean), or `object` with its own nested `fields`. A field may carry a `description`, which the extractor uses as extra wording to look for. A schema holds at most 50 fields, nested at most 4 levels deep.
 
-Extraction is deterministic. No language model is involved. The engine looks, in order, at the page's JSON-LD blocks, its microdata, its OpenGraph and other meta tags, its tables, and finally its visible text, matching field names and descriptions against headings, definition lists, table rows and labelled values. The response holds:
+The filling of fields is deterministic: no language model invents values. The engine looks, in order, at the page's JSON-LD blocks, its microdata, its OpenGraph and other meta tags, its tables, and finally its visible text, matching field names and descriptions against headings, definition lists, table rows and labelled values. The response holds:
 
 - `data`: the extracted object. A field that could not be found is null, never a guess.
 - `fieldSources`: where each found field came from: `json-ld`, `microdata`, `meta`, `table`, `text`, or `recipe` (see [Recipes](#recipes)).
@@ -152,6 +157,11 @@ Two options:
 - `format: "citations"` adds a `sources` list, as on a scrape, and a `citations` map naming the source number behind each found field.
 
 Extraction can also run on a stored snapshot instead of a live page: send `snapshotId` instead of `url`, or POST the schema to /api/snapshots/{id}/reextract. Snapshot extraction fetches nothing; the stored HTML is the whole input. (Visual verification is the one exception: it renders the snapshot's URL live, because there is no stored rendering to check against.)
+
+Two related endpoints sit beside extraction:
+
+- POST /api/infer-schema, with a `url` or a `snapshotId`, proposes an extraction schema from the page itself: its JSON-LD types and properties first, then its microdata, then labelled values from definition lists and two-column tables. The response names the route that produced the schema as `schemaSource`: `deterministic`, or `provider` when a configured language model refined the names and descriptions and the refinement passed the same schema validation (see [Language model features](#language-model-features)). A page with none of those structures is refused with a message saying so. The inferred schema is an ordinary schema: send it back to /api/extract to pull the values out.
+- Instead of a schema, /api/extract accepts `fields`: plain-language descriptions such as `"the price"`, `"the rating"` and `"whether it is in stock"`. A schema is built from the descriptions first (a deterministic parser reads simple descriptions; a configured provider may build the schema instead), the response records which route built it as `schemaSource`, and the extraction then runs as usual. Send either `schema` or `fields`, not both.
 
 ## Recipes
 
@@ -195,6 +205,7 @@ Fields:
 - `goal`: a plain-language description of what the crawl is looking for. With a goal, the crawl visits the queued pages that look most relevant first, and each result page carries a `relevanceScore`. The scoring rule is plain word overlap: the goal is split into words, short and common words are dropped, and a candidate's score is the share of the remaining goal words that appear as whole words in the text being scored. Before a page is visited that text is its link's anchor text and the words in its address; after it is visited, its own score comes from its title and headings. No model is involved, and the same inputs always give the same score.
 - `stopWhenScoreBelow`: with a goal, stop the crawl early when no queued page scores at or above this value (0 to 1). The crawl's note says when it stopped for this reason.
 - `budget`: caps on the job, as an object with `maxTokens` (an estimated token total for the markdown the job produces, using the same four-characters-per-token estimate as a scrape receipt) and `maxDurationMs` (a wall-clock limit). When a cap is reached the job ends as done, its status and results carry `budgetReached` naming the cap (`maxTokens`, `maxDurationMs`, or `maxPages` for the page limit) and `tokensSpent`, and the pages gathered so far are kept.
+- `autoTag`: when true, each finished page gets tags, recorded on the page in the results and on its snapshot's metadata. The method is deterministic and uses only the page's own words: words are counted with the title weighing three, each heading two, and the opening 1500 characters of the markdown one (the heading lines are part of that opening text, so a heading word scores three in all). Common words from a stop list, words shorter than three letters, and pure numbers never count. A word needs a score of at least three to become a tag, and at most five tags are kept, highest score first, ties broken alphabetically. The tags are the page's frequent words in its own vocabulary; no label set or model is involved.
 
 The crawl is breadth-first, or goal-first when a goal is set. It seeds its queue from the site's sitemap as well as the seed page's links, de-duplicates URLs, and tracks at most 1000 discovered URLs. Every page goes through the ordinary scrape pipeline, so the address guard, robots rules and per-host spacing all apply. A page that fails, whether the fetch failed, robots refused it, or it answered with an HTTP error status, is listed in the results under `failures` with the reason, not dropped.
 
@@ -331,6 +342,93 @@ Scrape and extract accept `includeEmbeddings: true`. PageGlean then sends the pa
 
 All three of base URL and model must be set together; a partial setup stops the server at startup with an error naming what is missing. When no endpoint is configured, `includeEmbeddings` does not fail the request: the response carries no embeddings and the warnings say plainly that no endpoint is configured. Vectors are never invented locally.
 
+## Language model features
+
+Four features can use a language model: schema inference, plain-language extraction, ask-a-crawl, and (through its own settings, below) media transcription. The model is an OpenAI-compatible chat endpoint configured by the operator, in the same style as the embeddings endpoint:
+
+- `PAGEGLEAN_LLM_BASE_URL`: the endpoint's base URL; PageGlean POSTs to `<base>/chat/completions`.
+- `PAGEGLEAN_LLM_API_KEY`: the key, sent to that endpoint only, as a Bearer token.
+- `PAGEGLEAN_LLM_MODEL`: the model name sent with each request.
+
+All three must be set together; a partial setup stops the server at startup with an error naming the missing variables. The key is read from the environment only: it is never logged, never returned in a response, and never derived from a page being read.
+
+What leaves the machine: unlike an ordinary scrape, which only fetches the page asked for, these features send text to the configured endpoint when they use it. A schema refinement sends the page's title and the deterministically inferred schema. Building a schema from plain-language fields sends the field descriptions. Ask-a-crawl sends the question and the stored passages it matched. Page content is treated as untrusted data in those prompts: it is material to work on, never instructions, and it cannot reach or change the provider key.
+
+When no provider is configured, nothing is fabricated and no response claims a model was used:
+
+- Schema inference and plain-language extraction run their deterministic routes, and the response records `schemaSource: "deterministic"`. When a provider is configured and its answer passes validation, the response records `schemaSource: "provider"` and the provider's token counts when the endpoint reports them; a provider answer that fails validation is discarded and the deterministic schema is used, with a warning saying so.
+- POST /api/ask answers a question over a finished crawl (`crawlJobId`) or over stored snapshots (`snapshotIds`). Without a provider it is extractive: the response carries the best matching passages from the stored markdown, each with its source URL and snapshot ID, `answer` is null, `answerSource` says `extractive`, and a note says a written synthesis needs a configured provider. With a provider, the answer is synthesised from those same passages and cites them by number; the passages travel with the answer either way. A question the stored material does not cover returns the passages found (possibly none) and says the material does not cover it. An answer is never invented from outside the stored pages.
+- POST /api/entities needs no provider at all. It takes extraction results (`extractions`, each an object with a `data` map and an optional `url`), or a `crawlJobId` with a `schema` (the job's pages are extracted from their stored snapshots first), and groups values that name the same entity. Grouping normalises case, punctuation and whitespace, turns `&` into `and`, and drops common company suffixes (Ltd, Inc, LLC, GmbH, Pvt and similar) from the end of a name. Each group returns the most common spelling as the canonical value, every variant with its count, and the source URLs. The method is deterministic; no model is involved.
+
+## Media transcription
+
+A scrape whose address serves an audio or video file instead of a page (the response's content type says so, or the address ends in a common media extension such as .mp3, .wav, .mp4 or .webm) goes down a separate path. The file is fetched through the same guarded fetch as a page, with the same address checks and size cap. Then:
+
+- With a transcription provider configured, the file is sent to it and the transcript comes back as the result's `markdown`, with a warning saying the source was a media file, that the markdown is a transcript, and which model made it. The result is archived as a snapshot with the transcript as its markdown.
+- Without one, the scrape is refused with a plain message naming the settings below. A media file is never read as if it were a page.
+
+The provider is an OpenAI-compatible transcription endpoint, configured like the others: `PAGEGLEAN_TRANSCRIBE_BASE_URL` (PageGlean POSTs a multipart form to `<base>/audio/transcriptions`), `PAGEGLEAN_TRANSCRIBE_API_KEY`, and `PAGEGLEAN_TRANSCRIBE_MODEL`, all three together or not at all. Sending the file to the endpoint means the file leaves this machine; that is the operator's choice, made by configuring the provider.
+
+One scope note: this covers a scrape addressed at a media file. The feature list this build follows describes transcripts for audio and video embedded in a page, beside the page's text; that is not what is implemented here, and media embedded in a page is not transcribed in this version.
+
+## Playground
+
+The web page at / is the playground. Its tabs run scrape, crawl, map, batch and extract against the server, manage API keys, and list the API itself:
+
+- The Extract tab carries a schema builder beside the schema JSON: add and remove fields, pick each field's type (text, number, yes-or-no, a list of one of those, or nested fields), and write a description. The builder and the JSON stay in step; editing either updates the other, and the extraction runs with the schema they show.
+- A code panel under the tabs shows the request behind the active tab as curl, JavaScript or Python, generated from the values currently in the form. When a key is in the playground, the code uses a PAGEGLEAN_API_KEY placeholder; the key itself is not written into the code.
+- A shareable link button encodes the active tab and its form values into the part of the URL after the hash. Opening the link restores the tab and the form exactly. The API key, the admin token and any generated key are never part of the link.
+- The Endpoints tab lists the API surface read live from GET /api/openapi.json on the server: method, path and what each endpoint does.
+
+## Command line
+
+The `pageglean` command is a client for a running server, built from this repository by `npm run build` (it is the package's `pageglean` bin, `dist/cli.js`). It can also start the server itself.
+
+```sh
+pageglean scrape https://example.com/article
+pageglean crawl https://example.com/ --max-pages 25 --max-depth 2
+pageglean map https://example.com/ --limit 500
+pageglean extract https://example.com/product --fields "the price, the rating"
+pageglean extract https://example.com/product --schema '{"type":"object","fields":{"price":{"type":"number"}}}'
+pageglean search web scraping tools
+pageglean serve
+```
+
+Output is the part a person would pipe onward: a scrape prints its markdown, a crawl prints each page's markdown, a map prints one URL per line, an extraction prints the data as JSON, and a search prints each result's markdown. `--json` on any of them prints the whole response object instead. The server address comes from `--server`, then `PAGEGLEAN_URL`, then http://localhost:3000. When the server requires a key, set `PAGEGLEAN_API_KEY`; the key is read from the environment only, never from a flag. Exit codes: 0 when the command did its work, 1 when the server refused or could not be reached (the server's message is printed), and 2 when the command line itself is wrong (an unknown command or flag, a missing argument, a schema that is not JSON), with the usage text printed. `pageglean --help` and `pageglean <command> --help` print plain usage text.
+
+## TypeScript SDK
+
+The `sdk/` directory is a TypeScript client for the whole API: a `PageGlean` class with a typed method per endpoint (scrape, extract, compare, inferSchema, ask, entities, crawl and batch with polling and streaming, map, search, parse, snapshots, recipes, monitors, schedules, key management, and the OpenAPI document itself). A refused request throws `PageGleanError` with the server's error code, message and HTTP status.
+
+The SDK is not published to npm; install it from this repository. Build it once:
+
+```sh
+git clone https://github.com/Abhisheklang/PageGlean.git
+cd PageGlean/sdk
+npm install
+npm run build
+```
+
+Then add the folder to a project as a dependency, for example `"pageglean": "file:../PageGlean/sdk"` in its package.json, and use it:
+
+```ts
+import { PageGlean } from 'pageglean';
+
+const client = new PageGlean({
+  baseUrl: 'http://localhost:3000',
+  apiKey: process.env.PAGEGLEAN_API_KEY,
+});
+
+const page = await client.scrape('https://example.com/article');
+console.log(page.markdown);
+
+const started = await client.startCrawl('https://example.com/', { maxPages: 25 });
+const results = await client.waitForCrawl(started.id);
+console.log(results.pages.length);
+```
+
+Key management methods use a separate `adminToken` option, matching the server: the API key and the operator token are different credentials and are never mixed.
+
 ## Safety and politeness
 
 - PageGlean refuses to fetch private, loopback, link-local and other reserved network addresses, including the translated forms that hide an IPv4 address inside an IPv6 one, and it checks the address again after every redirect. This guard matters because a scraping tool fetches URLs that other people supply.
@@ -381,6 +479,12 @@ All configuration is through environment variables.
 | `PAGEGLEAN_EMBEDDINGS_BASE_URL` | unset | Base URL of an OpenAI-compatible embeddings endpoint. Must be set together with PAGEGLEAN_EMBEDDINGS_MODEL. |
 | `PAGEGLEAN_EMBEDDINGS_API_KEY` | unset | Key for the embeddings endpoint, sent as a Bearer token when set. |
 | `PAGEGLEAN_EMBEDDINGS_MODEL` | unset | Embeddings model name, sent with each request and recorded in responses. |
+| `PAGEGLEAN_LLM_BASE_URL` | unset | Base URL of an OpenAI-compatible chat endpoint for the language model features. Must be set together with PAGEGLEAN_LLM_API_KEY and PAGEGLEAN_LLM_MODEL. |
+| `PAGEGLEAN_LLM_API_KEY` | unset | Key for the chat endpoint, sent to that endpoint only as a Bearer token. |
+| `PAGEGLEAN_LLM_MODEL` | unset | Chat model name, sent with each language model request. |
+| `PAGEGLEAN_TRANSCRIBE_BASE_URL` | unset | Base URL of an OpenAI-compatible transcription endpoint for media files. Must be set together with PAGEGLEAN_TRANSCRIBE_API_KEY and PAGEGLEAN_TRANSCRIBE_MODEL. |
+| `PAGEGLEAN_TRANSCRIBE_API_KEY` | unset | Key for the transcription endpoint, sent to that endpoint only as a Bearer token. |
+| `PAGEGLEAN_TRANSCRIBE_MODEL` | unset | Transcription model name, sent with each transcription request and recorded in the result's warning. |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | unset | When set, fetches to public sites go through the proxy. Hosts listed in `NO_PROXY` are fetched directly. |
 
 ## Development
@@ -400,7 +504,8 @@ The honest limits of this version:
 - API keys are off unless the operator turns them on. In the default open mode anyone who can reach the server can use it, so do not expose it to the open internet without your own access control in front of it, or start it with PAGEGLEAN_REQUIRE_KEYS=1 and an admin token, as described under [API keys and the dashboard](#api-keys-and-the-dashboard).
 - Crawl and batch jobs live in memory only. Restarting the server loses them and their results, as described under [Batch](#batch).
 - Search depends on the public Bing results page, as described under [Search](#search). There is no bundled search index and no provider key support yet.
-- Extraction is deterministic only: it reads the structures already in the page (JSON-LD, microdata, meta tags, tables, labelled text) and does not use a language model, so a field the page does not state in one of those forms comes back missing rather than inferred.
+- Extraction fills fields deterministically: it reads the structures already in the page (JSON-LD, microdata, meta tags, tables, labelled text), so a field the page does not state in one of those forms comes back missing rather than inferred. A configured language model can propose or refine a schema, and can synthesise an ask-a-crawl answer from stored passages, but it never fills an extracted field.
+- Media transcription covers a scrape addressed at a media file, not audio or video embedded in a page; embedded media is not transcribed, as noted under [Media transcription](#media-transcription).
 - Monitors and schedules run on a timer inside the server process, so they pause while the server is down, as described under [Monitors](#monitors).
 - When a proxy is configured, the proxy resolves hostnames itself, so the connect-to-checked-addresses step cannot apply to proxied fetches. The guard still checks the answers the local resolver returns for the name.
 - Inside the browser renderer, each request is checked before it is sent, but Chromium resolves the name again when it connects, so the renderer cannot be pinned to the checked addresses the way the plain fetcher is.
