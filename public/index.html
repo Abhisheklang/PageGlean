@@ -24,6 +24,7 @@
     <button type="button" role="tab" id="tab-map" aria-controls="panel-map" aria-selected="false">Map</button>
     <button type="button" role="tab" id="tab-batch" aria-controls="panel-batch" aria-selected="false">Batch</button>
     <button type="button" role="tab" id="tab-extract" aria-controls="panel-extract" aria-selected="false">Extract</button>
+    <button type="button" role="tab" id="tab-endpoints" aria-controls="panel-endpoints" aria-selected="false">Endpoints</button>
     <button type="button" role="tab" id="tab-keys" aria-controls="panel-keys" aria-selected="false">Keys</button>
   </div>
 
@@ -108,10 +109,25 @@
   }
 }</textarea>
       </div>
+      <div class="schema-builder">
+        <h2>Schema builder</h2>
+        <p class="hint">Build the top level of the schema here. The builder and the JSON stay in step: changing either one updates the other. A field set to object keeps the nested fields already written in the JSON, or starts with one text field named value.</p>
+        <div id="schema-builder-rows"></div>
+        <button type="button" id="schema-add-field">Add field</button>
+        <p class="hint" id="schema-builder-status" role="status"></p>
+      </div>
       <button type="submit" id="extract-submit">Extract</button>
     </form>
     <p class="status" id="extract-status" role="status"></p>
     <div id="extract-output"></div>
+  </section>
+
+  <section id="panel-endpoints" role="tabpanel" aria-labelledby="tab-endpoints" hidden>
+    <h2>API endpoints</h2>
+    <p>This list is read from GET /api/openapi.json on this server, so it shows the API surface the server itself publishes.</p>
+    <button type="button" id="endpoints-refresh">Refresh endpoints</button>
+    <p class="status" id="endpoints-status" role="status"></p>
+    <div id="endpoints-output"></div>
   </section>
 
   <section id="panel-keys" role="tabpanel" aria-labelledby="tab-keys" hidden>
@@ -186,6 +202,31 @@
       </div>
       <div id="keys-output"></div>
     </div>
+  </section>
+
+  <section id="playground-tools" aria-labelledby="playground-tools-heading">
+    <hr class="rule">
+    <h2 id="playground-tools-heading">Request code and shareable link</h2>
+    <p>The code below is generated from the active tab and the values currently in its form. It uses the PAGEGLEAN_API_KEY environment variable as a placeholder when a key is present in the playground; the key itself is not written into the code or the shareable link.</p>
+    <div class="field">
+      <label for="snippet-language">Code language</label>
+      <select id="snippet-language" name="snippetLanguage">
+        <option value="curl">curl</option>
+        <option value="javascript">JavaScript</option>
+        <option value="python">Python</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="snippet-output">Request code for the current tab</label>
+      <textarea id="snippet-output" name="snippet" rows="14" readonly></textarea>
+    </div>
+    <button type="button" id="copy-snippet">Copy code</button>
+    <button type="button" id="share-link-button">Create shareable link</button>
+    <div class="field">
+      <label for="share-link-output">Shareable link</label>
+      <input type="url" id="share-link-output" name="shareLink" readonly>
+    </div>
+    <p class="hint" id="share-status" role="status">The link stores the active tab and its form values in the part of the URL after the hash. It never stores the API key, the admin token or a generated key.</p>
   </section>
 
   <hr class="rule">

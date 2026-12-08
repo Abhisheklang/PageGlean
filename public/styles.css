@@ -70,6 +70,7 @@
   }
   .field-check label { margin-bottom: 0; }
   textarea,
+  select,
   input[type="number"] {
     width: 100%;
     padding: 10px 12px;
@@ -81,6 +82,7 @@
     border-radius: 3px;
   }
   textarea:focus,
+  select:focus,
   input[type="number"]:focus {
     outline: 2px solid var(--ink);
     outline-offset: 1px;
@@ -206,6 +208,44 @@
     line-height: 1.5;
     max-height: 70vh;
     overflow: auto;
+  }
+  .schema-builder {
+    flex: 1 1 100%;
+    border-top: 1px solid var(--line);
+    padding-top: 16px;
+  }
+  .schema-builder h2,
+  #playground-tools h2,
+  #panel-endpoints h2 {
+    margin-bottom: 8px;
+  }
+  .schema-builder-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: end;
+    border-bottom: 1px solid var(--line);
+    padding: 10px 0 14px;
+  }
+  .schema-builder-row .field { flex: 1 1 180px; }
+  .schema-builder-row .field-type { flex: 0 1 190px; }
+  .schema-builder-row button { flex: 0 0 auto; }
+  #playground-tools .field { margin-bottom: 14px; }
+  #playground-tools button { margin: 0 8px 14px 0; }
+  #snippet-output,
+  #share-link-output { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 0.86rem; }
+  table.endpoints { margin-top: 12px; }
+  table.endpoints th { width: auto; }
+  table.endpoints .method {
+    font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+    font-size: 0.82rem;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+  table.endpoints .path {
+    font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+    font-size: 0.86rem;
+    word-break: break-all;
   }
   footer {
     color: var(--muted);
