@@ -4,17 +4,43 @@ import { fileURLToPath } from 'node:url';
 import type { AppConfig } from '../config.js';
 import { validateUrl } from '../guard/checkUrl.js';
 import { ScrapeError } from '../guard/errors.js';
+import type { ActionResult, BrowserAction } from './actions.js';
+
+export interface BrowserRequestRecord {
+  url: string;
+  resourceType: string;
+  decision: 'allowed' | 'blocked';
+}
+
+export interface RenderOptions {
+  actions?: BrowserAction[];
+  screenshot?: boolean;
+  visibleText?: boolean;
+  collectRequests?: boolean;
+}
 
 export interface RenderedPage {
   status: number;
   finalUrl: string;
   html: string;
+  // Present when the render was asked for them: a base64 PNG of the
+  // visible viewport, the page's visible text, the requests the
+  // browser made (from the route interception), and the per-action
+  // results.
+  screenshot?: string;
+  visibleText?: string;
+  requests?: BrowserRequestRecord[];
+  actionResults?: ActionResult[];
 }
 
 interface HelperResult {
   status?: number;
   finalUrl?: string;
   html?: string;
+  screenshot?: string;
+  visibleText?: string;
+  requests?: BrowserRequestRecord[];
+  actionResults?: ActionResult[];
   error?: string;
 }
 
@@ -38,7 +64,15 @@ function helperPath(): string {
 // before the browser is launched, and the guard's two policy switches are
 // passed to the helper, which applies the same address policy to every
 // request the browser makes: navigations, redirects and subresources.
-export async function renderWithBrowser(rawUrl: string, config: AppConfig): Promise<RenderedPage> {
+// Options travel to the helper as one JSON argument: the bounded action
+// list to perform before reading the page, whether to capture a
+// screenshot and the visible text, and whether to record the requests
+// the browser makes.
+export async function renderWithBrowser(
+  rawUrl: string,
+  config: AppConfig,
+  options: RenderOptions = {},
+): Promise<RenderedPage> {
   const { url } = await validateUrl(rawUrl, {
     allowPrivate: config.allowPrivateAddresses,
     allowBenchmarkRange: config.allowBenchmarkRange,
@@ -50,6 +84,16 @@ export async function renderWithBrowser(rawUrl: string, config: AppConfig): Prom
     String(config.browserTimeoutMs),
     config.userAgent,
   ];
+  if (options.actions || options.screenshot || options.visibleText || options.collectRequests) {
+    args.push(
+      JSON.stringify({
+        actions: options.actions ?? [],
+        screenshot: options.screenshot === true,
+        visibleText: options.visibleText === true,
+        collectRequests: options.collectRequests === true,
+      }),
+    );
+  }
 
   const stdout = await new Promise<string>((resolve, reject) => {
     const child = spawn(config.rendererPython, args, {
@@ -145,5 +189,9 @@ export async function renderWithBrowser(rawUrl: string, config: AppConfig): Prom
     status: parsed.status ?? 0,
     finalUrl: parsed.finalUrl ?? url.toString(),
     html: parsed.html,
+    ...(typeof parsed.screenshot === 'string' ? { screenshot: parsed.screenshot } : {}),
+    ...(typeof parsed.visibleText === 'string' ? { visibleText: parsed.visibleText } : {}),
+    ...(Array.isArray(parsed.requests) ? { requests: parsed.requests } : {}),
+    ...(Array.isArray(parsed.actionResults) ? { actionResults: parsed.actionResults } : {}),
   };
 }
