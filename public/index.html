@@ -17,6 +17,7 @@
     <button type="button" role="tab" id="tab-crawl" aria-controls="panel-crawl" aria-selected="false">Crawl</button>
     <button type="button" role="tab" id="tab-map" aria-controls="panel-map" aria-selected="false">Map</button>
     <button type="button" role="tab" id="tab-batch" aria-controls="panel-batch" aria-selected="false">Batch</button>
+    <button type="button" role="tab" id="tab-extract" aria-controls="panel-extract" aria-selected="false">Extract</button>
   </div>
 
   <section id="panel-scrape" role="tabpanel" aria-labelledby="tab-scrape">
@@ -83,9 +84,32 @@
     <div id="batch-output"></div>
   </section>
 
+  <section id="panel-extract" role="tabpanel" aria-labelledby="tab-extract" hidden>
+    <form id="extract-form">
+      <div class="field">
+        <label for="extract-url-input">Web page address</label>
+        <input type="url" id="extract-url-input" name="url" placeholder="https://example.com/product" required>
+      </div>
+      <div class="field">
+        <label for="extract-schema-input">Schema, as JSON. Name each field and its type: string, number, boolean, a list, or a nested set of fields.</label>
+        <textarea id="extract-schema-input" name="schema" rows="9" required>{
+  "type": "object",
+  "fields": {
+    "name": { "type": "string" },
+    "price": { "type": "number" },
+    "inStock": { "type": "boolean" }
+  }
+}</textarea>
+      </div>
+      <button type="submit" id="extract-submit">Extract</button>
+    </form>
+    <p class="status" id="extract-status" role="status"></p>
+    <div id="extract-output"></div>
+  </section>
+
   <hr class="rule">
   <footer>
-    <p>The same work is available as an API: POST /api/scrape, /api/crawl, /api/map, /api/batch, /api/search and /api/parse, with stored scrapes under GET /api/snapshots. PageGlean reads each site's robots.txt, spaces out requests to a host, and refuses private and reserved network addresses. Source and documentation: <a href="https://github.com/Abhisheklang/PageGlean">github.com/Abhisheklang/PageGlean</a>.</p>
+    <p>The same work is available as an API: POST /api/scrape, /api/extract, /api/compare, /api/crawl, /api/map, /api/batch, /api/search and /api/parse, recipes under /api/recipes, page watches under /api/monitors, recurring work under /api/schedules, and stored scrapes under GET /api/snapshots. PageGlean reads each site's robots.txt, spaces out requests to a host, and refuses private and reserved network addresses. Source and documentation: <a href="https://github.com/Abhisheklang/PageGlean">github.com/Abhisheklang/PageGlean</a>.</p>
   </footer>
 </main>
 
