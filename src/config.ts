@@ -20,6 +20,24 @@ export interface EmbeddingsSettings {
   model: string;
 }
 
+// An OpenAI-compatible chat endpoint for the language model features,
+// or null when the operator has not configured one. The key is a
+// secret: it is read from the environment, sent only to the endpoint
+// itself, and never logged or served back.
+export interface LlmSettings {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
+// An OpenAI-compatible transcription endpoint for media files, in the
+// same shape as the other provider settings.
+export interface TranscriptionSettings {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
 export interface AppConfig {
   port: number;
   userAgent: string;
@@ -66,6 +84,12 @@ export interface AppConfig {
   // The OpenAI-compatible embeddings endpoint, or null when the
   // operator has not configured one.
   embeddings: EmbeddingsSettings | null;
+  // The OpenAI-compatible chat endpoint behind the language model
+  // features, or null when the operator has not configured one.
+  llm: LlmSettings | null;
+  // The OpenAI-compatible transcription endpoint for media files, or
+  // null when the operator has not configured one.
+  transcription: TranscriptionSettings | null;
 }
 
 function readInt(
@@ -131,27 +155,51 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new ConfigError('PAGEGLEAN_DATA_DIR must name a directory. Got an empty value.');
   }
 
-  const embeddingsBaseUrl = readOptionalString(env, 'PAGEGLEAN_EMBEDDINGS_BASE_URL');
-  const embeddingsApiKey = readOptionalString(env, 'PAGEGLEAN_EMBEDDINGS_API_KEY');
-  const embeddingsModel = readOptionalString(env, 'PAGEGLEAN_EMBEDDINGS_MODEL');
-  const embeddingsParts: Array<[string, string | null]> = [
-    ['PAGEGLEAN_EMBEDDINGS_BASE_URL', embeddingsBaseUrl],
-    ['PAGEGLEAN_EMBEDDINGS_API_KEY', embeddingsApiKey],
-    ['PAGEGLEAN_EMBEDDINGS_MODEL', embeddingsModel],
-  ];
-  const missingEmbeddings = embeddingsParts.filter(([, value]) => value === null);
-  let embeddings: EmbeddingsSettings | null = null;
-  if (missingEmbeddings.length === 0) {
-    embeddings = {
-      baseUrl: embeddingsBaseUrl as string,
-      apiKey: embeddingsApiKey as string,
-      model: embeddingsModel as string,
-    };
-  } else if (missingEmbeddings.length < 3) {
-    throw new ConfigError(
-      `The embeddings settings are incomplete: ${missingEmbeddings.map(([name]) => name).join(', ')} ${missingEmbeddings.length === 1 ? 'is' : 'are'} not set. Set all three of PAGEGLEAN_EMBEDDINGS_BASE_URL, PAGEGLEAN_EMBEDDINGS_API_KEY and PAGEGLEAN_EMBEDDINGS_MODEL, or remove all three to leave embeddings off.`,
-    );
-  }
+  // One provider triple (base URL, key, model) read the same way for
+  // every provider feature: all three set, or none. A partial setup is
+  // a startup error naming what is missing, because a provider that is
+  // half configured would otherwise fail later, per request, in ways
+  // that look like the provider's fault.
+  const readProvider = (
+    label: string,
+    names: { baseUrl: string; apiKey: string; model: string },
+  ): EmbeddingsSettings | null => {
+    const parts: Array<[string, string | null]> = [
+      [names.baseUrl, readOptionalString(env, names.baseUrl)],
+      [names.apiKey, readOptionalString(env, names.apiKey)],
+      [names.model, readOptionalString(env, names.model)],
+    ];
+    const missing = parts.filter(([, value]) => value === null);
+    if (missing.length === 0) {
+      return {
+        baseUrl: parts[0]?.[1] as string,
+        apiKey: parts[1]?.[1] as string,
+        model: parts[2]?.[1] as string,
+      };
+    }
+    if (missing.length < 3) {
+      throw new ConfigError(
+        `The ${label} settings are incomplete: ${missing.map(([name]) => name).join(', ')} ${missing.length === 1 ? 'is' : 'are'} not set. Set all three of ${names.baseUrl}, ${names.apiKey} and ${names.model}, or remove all three to leave ${label} off.`,
+      );
+    }
+    return null;
+  };
+
+  const embeddings = readProvider('embeddings', {
+    baseUrl: 'PAGEGLEAN_EMBEDDINGS_BASE_URL',
+    apiKey: 'PAGEGLEAN_EMBEDDINGS_API_KEY',
+    model: 'PAGEGLEAN_EMBEDDINGS_MODEL',
+  });
+  const llm = readProvider('language model', {
+    baseUrl: 'PAGEGLEAN_LLM_BASE_URL',
+    apiKey: 'PAGEGLEAN_LLM_API_KEY',
+    model: 'PAGEGLEAN_LLM_MODEL',
+  });
+  const transcription = readProvider('transcription', {
+    baseUrl: 'PAGEGLEAN_TRANSCRIBE_BASE_URL',
+    apiKey: 'PAGEGLEAN_TRANSCRIBE_API_KEY',
+    model: 'PAGEGLEAN_TRANSCRIBE_MODEL',
+  });
 
   return {
     port: readInt(env, 'PORT', 3000, 1, 65535),
@@ -193,5 +241,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     webhookMaxAttempts: readInt(env, 'PAGEGLEAN_WEBHOOK_MAX_ATTEMPTS', 3, 1, 10),
     webhookTimeoutMs: readInt(env, 'PAGEGLEAN_WEBHOOK_TIMEOUT_MS', 10_000, 100, 60_000),
     embeddings,
+    llm,
+    transcription,
   };
 }

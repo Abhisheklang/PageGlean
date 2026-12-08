@@ -34,6 +34,13 @@ export interface ExtractOptions {
   // embeddings endpoint. Unconfigured, the result carries a warning
   // instead of vectors.
   includeEmbeddings?: boolean;
+  // Set when the schema was built from plain-language field
+  // descriptions rather than sent as a schema: which route built it.
+  // Absent when the caller sent a schema of their own.
+  schemaSource?: 'deterministic' | 'provider';
+  // The provider's token counts for building that schema, when the
+  // provider built it and reported them.
+  providerUsage?: { promptTokens: number; completionTokens: number; totalTokens: number };
 }
 
 export interface ExtractResult {
@@ -53,6 +60,11 @@ export interface ExtractResult {
   // Set when embeddings were asked for and the configured endpoint
   // returned them: the model name and one vector per markdown chunk.
   embeddings?: EmbeddingsBlock;
+  // Set when the schema was built from plain-language descriptions:
+  // which route built it, and the provider's token counts when the
+  // provider built it and reported them.
+  schemaSource?: 'deterministic' | 'provider';
+  providerUsage?: { promptTokens: number; completionTokens: number; totalTokens: number };
   warnings: string[];
 }
 
@@ -183,6 +195,10 @@ export class ExtractService {
   ): Promise<ExtractResult> {
     const { title, fetchedAt, ...rest } = base;
     const result: ExtractResult = { ...rest };
+    if (options.schemaSource) {
+      result.schemaSource = options.schemaSource;
+      if (options.providerUsage) result.providerUsage = options.providerUsage;
+    }
     if (options.includeEmbeddings) {
       // Same rule as scrape: vectors from the configured endpoint or
       // a plain warning, never invented numbers.

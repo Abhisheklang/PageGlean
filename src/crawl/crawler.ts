@@ -9,6 +9,7 @@ import {
 } from '../jobs/work.js';
 import { discoverSitemapUrls } from '../map/siteMap.js';
 import type { ScrapeService } from '../scrape/service.js';
+import { tagsForPage } from './tags.js';
 
 // Breadth-first crawl. The queue starts with the seed and the site's
 // sitemap URLs; every page is scraped through the ordinary scrape
@@ -32,6 +33,9 @@ export interface CrawlOptions {
   // above this value (0 to 1).
   stopWhenScoreBelow?: number;
   budget?: JobBudget;
+  // When true, each finished page gets tags from the deterministic
+  // method in tags.ts, recorded on the page and on its snapshot.
+  autoTag?: boolean;
 }
 
 // The goal scoring rule, kept deliberately plain: split the goal into
@@ -252,6 +256,16 @@ export async function runCrawl(
           ...headingsOf(result.markdown),
           item.anchorText,
         ]);
+      }
+    }
+    if (options.autoTag) {
+      const page = job.pages[job.pages.length - 1];
+      if (page && page.url === item.url) {
+        const tags = tagsForPage(result.title, result.markdown);
+        if (tags.length > 0) {
+          page.tags = tags;
+          if (result.snapshotId) await service.attachSnapshotTags(result.snapshotId, tags);
+        }
       }
     }
     if (item.depth >= options.maxDepth) continue;

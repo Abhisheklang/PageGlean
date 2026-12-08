@@ -9,7 +9,13 @@ import {
 } from '../embeddings/client.js';
 import { estimateTokens } from '../clean/tokens.js';
 import { ScrapeError } from '../guard/errors.js';
-import { fetchGuarded, type FetchTrace } from '../net/httpClient.js';
+import {
+  TRANSCRIBE_NOT_CONFIGURED_MESSAGE,
+  TranscriptionError,
+  transcribeMedia,
+  transcriptionConfigured,
+} from '../llm/transcribe.js';
+import { fetchGuardedBytes, type FetchedBytes, type FetchTrace } from '../net/httpClient.js';
 import { HostLimiter } from '../net/hostLimiter.js';
 import { RobotsCache } from '../net/robots.js';
 import type { ActionResult, BrowserAction } from '../render/actions.js';
@@ -97,6 +103,39 @@ export interface ScrapeResult {
 // one.
 const MAX_SCREENSHOT_BYTES = 2 * 1024 * 1024;
 
+// Media detection for the transcription path: a response is media when
+// its content type says audio or video, or when the address it finally
+// landed on ends in a common media file extension (some servers answer
+// media files with a generic content type). The extension lists are
+// deliberately short and ordinary.
+const AUDIO_EXTENSIONS = ['.mp3', '.wav', '.m4a', '.ogg', '.oga', '.flac', '.aac', '.opus'];
+const VIDEO_EXTENSIONS = ['.mp4', '.webm', '.mov', '.mkv', '.avi', '.m4v'];
+
+function mediaKindOf(contentType: string, finalUrl: string): 'audio' | 'video' | null {
+  const type = contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+  if (type.startsWith('audio/')) return 'audio';
+  if (type.startsWith('video/')) return 'video';
+  let pathname = '';
+  try {
+    pathname = new URL(finalUrl).pathname.toLowerCase();
+  } catch {
+    return null;
+  }
+  if (AUDIO_EXTENSIONS.some((extension) => pathname.endsWith(extension))) return 'audio';
+  if (VIDEO_EXTENSIONS.some((extension) => pathname.endsWith(extension))) return 'video';
+  return null;
+}
+
+function mediaFilename(finalUrl: string): string {
+  try {
+    const base = new URL(finalUrl).pathname.split('/').filter(Boolean).pop();
+    if (base && base.includes('.')) return decodeURIComponent(base);
+  } catch {
+    // Fall through to the plain name below.
+  }
+  return 'media';
+}
+
 // The score is a rough guide built from the two measurements under it:
 // longer extracted text reads as a fuller page, and a high share of link
 // text reads as a page that is mostly navigation. It is a heuristic for
@@ -169,6 +208,109 @@ export class ScrapeService {
 
   async scrape(rawUrl: string, options: ScrapeOptions = {}): Promise<ScrapeResult> {
     return (await this.scrapeInternal(rawUrl, options)).result;
+  }
+
+  // Records tags on a stored snapshot, for the crawl's auto-tagging:
+  // the tags are computed from a finished scrape's markdown, so they
+  // can only be attached after the snapshot exists. A missing archive
+  // or snapshot is not an error; the tags simply live on the crawl
+  // result alone.
+  async attachSnapshotTags(snapshotId: string, tags: string[]): Promise<void> {
+    if (!this.snapshots || tags.length === 0) return;
+    await this.snapshots.setTags(snapshotId, tags).catch(() => undefined);
+  }
+
+  // The media path of a scrape: the address served an audio or video
+  // file, fetched through the same guarded fetch (and so the same
+  // address checks and size cap) as any page. With a transcription
+  // provider configured, the bytes are sent to it and the transcript
+  // becomes the result's markdown, with a warning saying the source
+  // was media and that the file was sent to the provider. Without
+  // one, the scrape is refused with the plain configuration message:
+  // a media file is never dressed up as a page.
+  private async transcribeScrape(args: {
+    rawUrl: string;
+    fetched: FetchedBytes;
+    kind: 'audio' | 'video';
+    startedAt: number;
+    warnings: string[];
+    options: ScrapeOptions;
+    networkLog: NetworkLogEntry[];
+  }): Promise<ScrapeInternal> {
+    const { rawUrl, fetched, kind, startedAt, warnings, options, networkLog } = args;
+    if (!transcriptionConfigured(this.config)) {
+      throw new ScrapeError('TRANSCRIPTION_NOT_CONFIGURED', TRANSCRIBE_NOT_CONFIGURED_MESSAGE, 400);
+    }
+    let transcript: { text: string; model: string };
+    try {
+      transcript = await transcribeMedia(
+        this.config,
+        fetched.bytes,
+        mediaFilename(fetched.finalUrl),
+        fetched.contentType,
+      );
+    } catch (error) {
+      throw new ScrapeError(
+        'TRANSCRIPTION_FAILED',
+        error instanceof TranscriptionError
+          ? error.message
+          : 'The transcription call failed before a transcript came back.',
+        502,
+      );
+    }
+    const markdown = transcript.text.trim();
+    warnings.push(
+      `This address served a ${kind} file, not a page. The markdown below is a transcript of it, made by the transcription provider configured on this server (model ${transcript.model}); the media file was sent to that provider to be transcribed.`,
+    );
+    const markdownTokens = estimateTokens(markdown);
+    // The token receipt compares like with like where it can: the raw
+    // side is the media file's byte count expressed in the same rough
+    // four-bytes-a-token terms the estimator uses for text.
+    const rawTokens = Math.max(1, Math.round(fetched.bytes.byteLength / 4));
+    const quality = {
+      score: qualityScore(markdown.length, 0),
+      textLength: markdown.length,
+      linkDensity: 0,
+      escalatedToBrowser: false,
+    };
+    let snapshotId: string | undefined;
+    if (this.snapshots) {
+      try {
+        const saved = await this.snapshots.save({
+          url: fetched.finalUrl,
+          requestedUrl: rawUrl,
+          status: fetched.status,
+          engine: 'fetch',
+          qualityScore: quality.score,
+          html: '',
+          markdown,
+        });
+        if (saved) snapshotId = saved.id;
+      } catch {
+        warnings.push('This scrape could not be saved to the snapshot archive.');
+      }
+    }
+    const result: ScrapeResult = {
+      url: rawUrl,
+      finalUrl: fetched.finalUrl,
+      status: fetched.status,
+      title: null,
+      description: null,
+      markdown,
+      links: [],
+      engine: 'fetch',
+      quality,
+      tokens: {
+        rawHtml: rawTokens,
+        markdown: markdownTokens,
+        savedPercent: Math.round((1 - markdownTokens / rawTokens) * 1000) / 10,
+      },
+      fetchTimeMs: Date.now() - startedAt,
+      warnings,
+      ...(snapshotId ? { snapshotId } : {}),
+      ...(options.privacyMode ? { networkLog } : {}),
+    };
+    return { result, html: '', linkAnchors: new Map() };
   }
 
   // The scrape itself, with the raw HTML and the link anchor texts kept
@@ -271,12 +413,33 @@ export class ScrapeService {
     }
 
     if (!extracted) {
-      const fetched = await fetchGuarded(startUrl.toString(), this.config, process.env, fetchTrace);
-      extracted = extractContent(fetched.body, fetched.finalUrl);
+      const fetched = await fetchGuardedBytes(
+        startUrl.toString(),
+        this.config,
+        process.env,
+        fetchTrace,
+      );
+      // A media file is not a page: it goes down the transcription
+      // path (or is refused plainly when no provider is configured)
+      // and never reaches the page cleaner.
+      const mediaKind = mediaKindOf(fetched.contentType, fetched.finalUrl);
+      if (mediaKind) {
+        return this.transcribeScrape({
+          rawUrl,
+          fetched,
+          kind: mediaKind,
+          startedAt,
+          warnings,
+          options,
+          networkLog,
+        });
+      }
+      const bodyText = new TextDecoder('utf-8', { fatal: false }).decode(fetched.bytes);
+      extracted = extractContent(bodyText, fetched.finalUrl);
       engine = 'fetch';
       finalUrl = fetched.finalUrl;
       status = fetched.status;
-      rawHtml = fetched.body;
+      rawHtml = bodyText;
 
       // An error response (a 404 page, say) is reported as it stands.
       // Rendering it in a browser would only dress the error page up, and
