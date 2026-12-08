@@ -11,10 +11,13 @@ import { ExtractService } from './extract/service.js';
 import { RecipeStore } from './extract/recipes.js';
 import { MonitorService } from './monitors/service.js';
 import { MonitorStore } from './monitors/store.js';
+import { createAuthMiddleware, SessionStore } from './keys/auth.js';
+import { ApiKeyStore } from './keys/store.js';
 import { registerDiscoveryRoutes } from './routes/discovery.js';
 import { registerExtractRoutes } from './routes/extract.js';
 import { registerFileRoutes } from './routes/files.js';
 import { registerJobRoutes } from './routes/jobs.js';
+import { registerKeyRoutes } from './routes/keys.js';
 import { registerMonitorRoutes } from './routes/monitors.js';
 import {
   describeIssues,
@@ -94,6 +97,9 @@ export function createApp(config: AppConfig): express.Express {
   const rateLimiter = new RateLimiter(config.rateLimitMax, config.rateLimitWindowMs);
   const gate = new ConcurrencyGate(config.maxConcurrentScrapes);
   const tiers = createTierLimits(config);
+  const keyStore = new ApiKeyStore(path.resolve(config.dataDir));
+  const sessions = new SessionStore();
+  const authDeps = { config, store: keyStore, sessions, tiers };
 
   app.disable('x-powered-by');
 
@@ -175,6 +181,12 @@ export function createApp(config: AppConfig): express.Express {
 
   // Liveness only. Version and dependency detail are not served here;
   // callers learn nothing from this endpoint beyond "the process is up".
+  // Key authentication for the data routes. Key management, the
+  // dashboard session and the OpenAPI document authenticate
+  // themselves and are exempt inside the middleware.
+  app.use(createAuthMiddleware(authDeps));
+  registerKeyRoutes(app, authDeps);
+
   app.get('/health', (_request: Request, response: Response) => {
     response.json({ ok: true });
   });

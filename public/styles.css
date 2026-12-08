@@ -101,7 +101,9 @@
     font-size: 0.9rem;
     margin-bottom: 6px;
   }
-  input[type="url"] {
+  input[type="url"],
+  input[type="text"],
+  input[type="password"] {
     width: 100%;
     padding: 10px 12px;
     font: inherit;
@@ -111,9 +113,26 @@
     border: 1px solid var(--line);
     border-radius: 3px;
   }
-  input[type="url"]:focus {
+  input[type="url"]:focus,
+  input[type="text"]:focus,
+  input[type="password"]:focus {
     outline: 2px solid var(--ink);
     outline-offset: 1px;
+  }
+  .hint {
+    color: var(--muted);
+    font-size: 0.88rem;
+    margin: 6px 0 0;
+  }
+  fieldset.field {
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    padding: 10px 14px;
+    margin: 0;
+  }
+  fieldset.field legend {
+    font-size: 0.9rem;
+    padding: 0 4px;
   }
   button {
     padding: 10px 22px;
