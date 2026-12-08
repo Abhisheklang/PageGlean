@@ -4,14 +4,39 @@ import { ARTICLE_HTML, JS_HTML, ROBOTS_TXT, TABLE_HTML } from './pages.js';
 export interface FixtureServer {
   baseUrl: string;
   close: () => Promise<void>;
+  stats: { slowHits: number; slowMaxConcurrent: number };
 }
 
 // A small HTTP server on a loopback address serving the fixture pages.
 // Because it listens on 127.0.0.1, it doubles as the private-address
 // target for the SSRF block test.
+const SLOW_HTML = `<!doctype html>
+<html><head><title>Slow fixture</title></head>
+<body><main><article><h1>Slow fixture</h1>
+<p>${'A deliberately slow page for the concurrency tests. '.repeat(12)}</p>
+</article></main></body></html>`;
+
 export function startFixtureServer(): Promise<FixtureServer> {
+  const stats = { slowHits: 0, slowMaxConcurrent: 0 };
+  let slowCurrent = 0;
   const server: Server = createServer((request, response) => {
-    const path = new URL(request.url ?? '/', 'http://fixture.local').pathname;
+    const parsed = new URL(request.url ?? '/', 'http://fixture.local');
+    const path = parsed.pathname;
+    if (path === '/slow') {
+      // Answers after a delay and records how many slow requests were in
+      // flight at once, so tests can prove the caller's concurrency cap.
+      stats.slowHits += 1;
+      slowCurrent += 1;
+      stats.slowMaxConcurrent = Math.max(stats.slowMaxConcurrent, slowCurrent);
+      const msParam = Number(parsed.searchParams.get('ms') ?? '1000');
+      const ms = Number.isFinite(msParam) ? Math.min(5000, Math.max(0, msParam)) : 1000;
+      setTimeout(() => {
+        slowCurrent -= 1;
+        response.writeHead(200, { 'content-type': 'text/html' });
+        response.end(SLOW_HTML);
+      }, ms);
+      return;
+    }
     if (path === '/robots.txt') {
       response.writeHead(200, { 'content-type': 'text/plain' });
       response.end(ROBOTS_TXT);
@@ -49,6 +74,7 @@ export function startFixtureServer(): Promise<FixtureServer> {
       }
       resolve({
         baseUrl: `http://127.0.0.1:${address.port}`,
+        stats,
         close: () =>
           new Promise<void>((done) => {
             server.close(() => done());
