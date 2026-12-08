@@ -38,7 +38,7 @@ import {
 const sessionRequest = z
   .object({
     token: z
-      .string({ required_error: 'Send the admin token in the token field.' })
+      .string({ error: 'Send the admin token in the token field.' })
       .min(1, 'The token field is empty.')
       .max(512, 'The token is longer than 512 characters.'),
   })

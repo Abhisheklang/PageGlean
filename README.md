@@ -1,11 +1,13 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="brand/logo-mark-dark.svg">
-  <img src="brand/logo-mark.svg" alt="The PageGlean mark: a page with a folded corner and a grain stalk inside it" width="72" height="72">
-</picture>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/logo-mark-dark.svg">
+    <img src="brand/logo-mark.svg" alt="The PageGlean mark: four corner brackets around one amber dot" width="96" height="96">
+  </picture>
+</p>
 
-# PageGlean
+<h1 align="center">PageGlean</h1>
 
-PageGlean is a web scraping tool that turns web pages into clean markdown and structured data for people building with LLMs.
+<p align="center">PageGlean is a web scraping tool that turns web pages into clean markdown and structured data for people building with LLMs.</p>
 
 You give it a URL. It fetches the page, removes navigation, footers, cookie banners and other boilerplate, and returns the main content as markdown, together with the page title, description, links, and a receipt that shows how many tokens the markdown uses compared with the raw HTML. Pages that need JavaScript are rendered in a headless browser when the first fetch comes back with too little text.
 
@@ -90,7 +92,7 @@ The response is JSON. The fields are described in the next section. A worked exa
 
 The body must be a JSON object with a url field and any of the options described below, at most 32 KB. Bodies with fields the API does not define are refused with a 400. Errors are JSON too, with a code, a message written for the person calling, and a request ID that matches the X-Request-Id response header.
 
-The web page at / does the same thing in a browser, with tabs for scrape, crawl, map, batch, extract, endpoints and keys: paste a URL and read the markdown and the receipt. See [Playground](#playground) for its schema builder, code snippets and shareable links.
+The web page at / does the same thing in a browser: an app with sections for playing, jobs, the snapshot library, monitors, schedules, keys, the endpoint list and settings. Paste a URL and read the markdown and the receipt. See [Playground](#playground) for its schema builder, code snippets and shareable links.
 
 The other endpoints share the same error shape and the same safety rules. Their request bodies are capped at 256 KB.
 
@@ -112,7 +114,7 @@ Two modes decide whether keys are needed at all:
 - Open mode (the default): no key is needed, as before. A key sent anyway is still checked, metered and limited, so turning keys on later changes nothing for callers already using one.
 - Required mode (PAGEGLEAN_REQUIRE_KEYS=1): every data endpoint requires a valid key with the matching scope. The server refuses to start in this mode without an admin token, because there would be no way to issue the first key.
 
-The dashboard's Keys tab signs in with the admin token. The sign-in sets a session cookie that is httpOnly, SameSite=Strict and 30 minutes long; the token itself is never put in a URL or kept by the page after sign-in. From the tab the operator creates keys (the secret appears once, with a copy button), reads usage, revokes and rotates. The playground's API key field holds a key in the browser session only, so the playground keeps working when keys are required; it is gone when the tab closes.
+The dashboard is the playground's Keys section. It signs in with the admin token saved in the playground's Settings: the sign-in sets a session cookie that is httpOnly, SameSite=Strict and 30 minutes long, and the token itself is never put in a URL. From the section the operator creates keys (the secret appears once, with a copy button), reads usage, revokes and rotates. The API key also lives in Settings, held in the browser tab's session storage only, so the playground keeps working when keys are required; it is gone when the tab closes.
 
 ## What a scrape returns
 
@@ -362,6 +364,8 @@ Four features can use a language model: schema inference, plain-language extract
 
 All three must be set together; a partial setup stops the server at startup with an error naming the missing variables. The key is read from the environment only: it is never logged, never returned in a response, and never derived from a page being read.
 
+A caller can name a different model for one request: POST /api/extract (with plain-word `fields`), POST /api/infer-schema and POST /api/ask accept an optional `model` field. The name is only a name sent to the operator's configured endpoint; it cannot point the request at a different endpoint or supply a key. Naming a model when no provider is configured is refused with the code MODEL_NOT_CONFIGURED, and the response records the model that served the request (`modelUsed` on extraction, `model` on the other two). GET /api/config/summary reports what is configured, as names only: whether each of the language model, embeddings and transcription layers is configured, the provider name, and the model names the endpoint serves. It never returns an address or a key.
+
 One preset ships with the server: `PAGEGLEAN_LLM_PROVIDER=ollama` fills the language model and embeddings settings with the defaults of a local [Ollama](https://ollama.com) server's OpenAI-compatible endpoint, so a local model can power these features without a key or a hosted account:
 
 - Base URL `http://127.0.0.1:11434/v1` for both layers.
@@ -405,14 +409,24 @@ When the operator sets `PAGEGLEAN_QUARRY_PAGES_PATH` to a Quarry checkout's `dat
 
 ## Playground
 
-The web page at / is the playground. Its tabs run scrape, crawl, map, batch and extract against the server, manage API keys, and list the API itself:
+The web page at / is the playground, an app with a section nav across the top. A status line under the header says whether the server answers and whether an AI provider is configured on it. The theme follows the system preference on a first visit and can be switched between light and dark; the choice is remembered in the browser. A first visit also opens a short welcome tour of four steps, with a Skip control on every step; Settings can show it again.
 
-- The Scrape tab shows the raw HTML beside the cleaned markdown for every scrape (it asks the API for the HTML with the `includeHtml` option), and carries two optional parts of the scrape: a checkbox that transcribes audio and video embedded in the page, and a browser actions editor where wait, scroll, click and type steps are built row by row and sent with the scrape.
-- The Extract tab carries a schema builder beside the schema JSON: add and remove fields, pick each field's type (text, number, yes-or-no, a list of one of those, or nested fields), and write a description. The builder and the JSON stay in step; editing either updates the other, and the extraction runs with the schema they show.
-- The Extract tab also has a page-pick mode. Load the page's address and the server fetches it through the same guarded pipeline as a scrape and returns an inert rendering (POST /api/pick/preview): scripts, event handlers and subresource loads are removed server-side, so nothing in the view runs and nothing is fetched from the site while it is open, and the page is shown in the browser's plain styling rather than the site's own. Clicking an element adds a field to the schema builder with a name and type read from the element, and remembers the CSS selector that finds it. When the extraction runs, the picked selectors are saved as the site's recipe first (with any browser actions defined on the Scrape tab saved alongside them), so the extraction reads the values from the elements that were picked. Renaming or removing a picked field in the builder drops its selector, and the status line says so.
-- A code panel under the tabs shows the request behind the active tab as curl, JavaScript or Python, generated from the values currently in the form. When a key is in the playground, the code uses a PAGEGLEAN_API_KEY placeholder; the key itself is not written into the code.
-- A shareable link button encodes the active tab and its form values into the part of the URL after the hash. Opening the link restores the tab and the form exactly. When a scrape or extraction result is on screen, the link also carries the ID of the stored snapshot behind that result: opening the link then shows the stored scrape again (without fetching the page), or runs the extraction again over the stored snapshot. The API key, the admin token and any generated key are never part of the link.
-- The Endpoints tab lists the API surface read live from GET /api/openapi.json on the server: method, path and what each endpoint does.
+The sections:
+
+- **Play** holds the five working views. Scrape shows the raw HTML beside the cleaned markdown for every scrape (it asks the API for the HTML with the `includeHtml` option), and carries two optional parts of the scrape: a checkbox that transcribes audio and video embedded in the page, and a browser actions editor where wait, scroll, click and type steps are built row by row and sent with the scrape. Crawl, Map and Batch run those jobs. Extract carries a schema builder beside the schema JSON: add and remove fields, pick each field's type (text, number, yes-or-no, a list of one of those, or nested fields), and write a description; the builder and the JSON stay in step, editing either updates the other, and the extraction runs with the schema they show. Extract also takes the fields described in plain words instead of a schema, and has an infer button that builds the schema from the page. Above the views, the recent addresses list keeps the last eight addresses scraped or crawled from this browser, in the browser's local storage only (addresses only: no keys, no form contents, no results); choosing one runs it again.
+- Extract's page-pick mode: load the page's address and the server fetches it through the same guarded pipeline as a scrape and returns an inert rendering (POST /api/pick/preview): scripts, event handlers and subresource loads are removed server-side, so nothing in the view runs and nothing is fetched from the site while it is open, and the page is shown in the browser's plain styling rather than the site's own. Clicking an element adds a field to the schema builder with a name and type read from the element, and remembers the CSS selector that finds it. When the extraction runs, the picked selectors are saved as the site's recipe first (with any browser actions defined on the Scrape view saved alongside them), so the extraction reads the values from the elements that were picked. Renaming or removing a picked field in the builder drops its selector, and the status line says so.
+- **Jobs** lists the crawl and batch jobs on the server (GET /api/jobs), newest first, with live status and progress, each job's results, and a cancel control for a job still queued or running.
+- **Library** is the snapshot archive: the stored pages, each readable as its cleaned markdown or its stored HTML.
+- **Monitors** lists the watched pages with their check counts and last check times, and can add a monitor, run a check now, read the recorded changes, or delete one.
+- **Schedules** lists the recurring crawls and monitor checks with their run counts and last digests, and can add one, run one now, or delete one.
+- **Keys** is the API key dashboard described under [API keys and the dashboard](#api-keys-and-the-dashboard). It appears in full only when an admin token is saved in Settings; without one it says where to set it.
+- **Endpoints** lists the API surface read live from GET /api/openapi.json on the server: 52 operations, each with its method, path and what it does.
+- **Settings** holds the API key and the admin token (this browser tab's session storage only; both are gone when the tab closes), the server address the playground talks to, and the AI section. Providers are configured on the server by its operator; Settings reads their names from GET /api/config/summary, which returns provider and model names only, never keys. When a language model provider is configured, Settings offers its models, the sub-models of the chosen model's family where the endpoint exposes them, and a custom model free-text field. The playground's AI-backed actions (plain-word extraction, schema inference, ask-a-crawl) send the chosen model with the request, and the answer records the model that served it. When no provider is configured, Settings says so and the model controls are disabled.
+
+Two things apply across the sections:
+
+- The first time an action needs something that is not set up, the playground says so in a prompt with a button to the place that fixes it: a language model for the AI-backed actions, or an API key when the server requires one and none is saved. Later attempts show the plain note instead. Every error is presented the same way: a plain sentence saying what happened, the next step when there is one (a button to Settings for key and provider problems, a wait-and-retry note for rate limits and quotas, a plain explanation for blocked addresses, robots refusals and unreachable pages), and the technical code small beneath, for bug reports.
+- A code panel under the sections shows the request behind the active view as curl, JavaScript or Python, generated from the values currently in the form. When a key is in the playground, the code uses a PAGEGLEAN_API_KEY placeholder; the key itself is not written into the code. A shareable link button encodes the active view and its form values into the part of the URL after the hash; opening the link restores them. When a scrape or extraction result is on screen, the link also carries the ID of the stored snapshot behind that result: opening the link then shows the stored scrape again (without fetching the page), or runs the extraction again over the stored snapshot. The API key, the admin token and any generated key are never part of the link.
 
 ## Command line
 
@@ -553,9 +567,13 @@ The honest limits of this version:
 
 These captures are of the running application, taken by the script in [docs/screenshots](docs/screenshots/capture.py), which starts the real server and drives the playground in Chromium. The pages being read are the local fixture site the test suite uses, so the addresses in the captures are local ones; the interface and the results are the application's own, unedited.
 
-The Keys dashboard, signed in with the admin token, with one key just created (a new key is shown once, at creation) and the key list below it:
+The Settings section: the API key and admin token fields, the server address, and the AI section reporting that no provider is configured on this server, so the model controls are disabled:
 
-![The playground's Keys tab: the create-key form with the new key shown once, and the key list with the Production key's scopes, limits and state](docs/screenshots/dashboard-keys.png)
+![The playground's Settings section: API key and admin token fields, the server address, and the language model section with no provider configured](docs/screenshots/settings.png)
+
+The Keys dashboard, signed in with the admin token from Settings, with one key just created (a new key is shown once, at creation) and the key list below it:
+
+![The playground's Keys section: the create-key form with the new key shown once, and the key list with the Production key's scopes, limits and state](docs/screenshots/dashboard-keys.png)
 
 A finished scrape: the receipt (engine, time, token counts for the raw HTML and the markdown), then the cleaned markdown beside the raw HTML:
 
@@ -565,9 +583,17 @@ A finished crawl of the fixture site, page by page:
 
 ![The crawl view after a crawl finishes: each page's title, address, status and cleaned markdown](docs/screenshots/crawl-view.png)
 
-The Extract tab's schema builder, with the schema JSON above it in step with the two fields:
+The Jobs section, with that crawl listed as done and its results one click away:
+
+![The Jobs section: a finished crawl listed with its kind, address, status and progress, and a View results button](docs/screenshots/jobs.png)
+
+The Extract view's schema builder, with the schema JSON above it in step with the two fields:
 
 ![The schema builder with two fields, title as text and price as a number, and the matching schema JSON above it](docs/screenshots/schema-builder.png)
+
+The dark theme over a finished scrape, the receipt and the markdown beside the raw HTML:
+
+![The playground in its dark theme: a scrape receipt and the cleaned markdown beside the raw HTML](docs/screenshots/dark-mode.png)
 
 A short recording of one scrape being run in the playground: [playground-scrape.mp4](docs/screenshots/playground-scrape.mp4), and as an animated image:
 

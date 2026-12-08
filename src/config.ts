@@ -87,6 +87,12 @@ export interface AppConfig {
   // The OpenAI-compatible chat endpoint behind the language model
   // features, or null when the operator has not configured one.
   llm: LlmSettings | null;
+  // The preset that filled the language model settings, when one
+  // did: 'ollama' for PAGEGLEAN_LLM_PROVIDER=ollama. Null when the
+  // operator set the endpoint variables directly. Recorded so the
+  // configuration summary can name the preset without guessing from
+  // the address.
+  llmPreset: 'ollama' | null;
   // The OpenAI-compatible transcription endpoint for media files, or
   // null when the operator has not configured one.
   transcription: TranscriptionSettings | null;
@@ -292,6 +298,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     webhookTimeoutMs: readInt(env, 'PAGEGLEAN_WEBHOOK_TIMEOUT_MS', 10_000, 100, 60_000),
     embeddings,
     llm,
+    llmPreset: providerPreset === 'ollama' ? 'ollama' : null,
     transcription,
     transcribeMaxEmbedded: readInt(env, 'PAGEGLEAN_TRANSCRIBE_MAX_EMBEDDED', 3, 1, 10),
     quarryPagesPath: readOptionalString(env, 'PAGEGLEAN_QUARRY_PAGES_PATH'),

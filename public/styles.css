@@ -4,6 +4,17 @@
     --muted: #6f695e;
     --line: #ddd8cf;
     --panel: #ffffff;
+    /* One rounding system for the whole playground: fields and
+       boxes take the two radii below, buttons and tabs are pills. */
+    --radius-input: 10px;
+    --radius-box: 14px;
+  }
+  html[data-theme="dark"] {
+    --paper: #171410;
+    --ink: #f0ead9;
+    --muted: #a79e8d;
+    --line: #3a342a;
+    --panel: #211c16;
   }
   * { box-sizing: border-box; }
   body {
@@ -35,6 +46,70 @@
   .brand-mark {
     display: block;
   }
+  .theme-toggle {
+    margin-left: auto;
+    background: none;
+    color: var(--ink);
+    border: 1px solid var(--line);
+    padding: 7px 16px;
+    font-size: 0.92rem;
+  }
+  .server-status {
+    color: var(--muted);
+    font-size: 0.94rem;
+    margin: 0 0 10px;
+  }
+  .sections {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 26px;
+  }
+  .section-button {
+    background: none;
+    color: var(--muted);
+    border: 1px solid transparent;
+    padding: 8px 18px;
+  }
+  .section-button[aria-current="true"] {
+    background: var(--ink);
+    color: var(--paper);
+    border-color: var(--ink);
+  }
+  .recents {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-box);
+    background: var(--panel);
+    padding: 14px 18px;
+    margin-bottom: 24px;
+  }
+  .recents h2 { font-size: 1.05rem; }
+  .recents-list {
+    list-style: none;
+    margin: 8px 0 12px;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .recents-list button {
+    background: none;
+    color: var(--ink);
+    border: 1px solid var(--line);
+    padding: 6px 14px;
+    font-size: 0.9rem;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .table-scroll { overflow-x: auto; }
+  .data-actions { white-space: nowrap; }
+  .data-actions button {
+    padding: 6px 14px;
+    font-size: 0.9rem;
+    margin-right: 6px;
+  }
   .lede {
     color: var(--muted);
     font-size: 1.05rem;
@@ -48,21 +123,22 @@
   }
   .tabs {
     display: flex;
-    gap: 4px;
-    border-bottom: 1px solid var(--line);
+    flex-wrap: wrap;
+    gap: 6px;
     margin-bottom: 24px;
   }
   .tabs button {
     background: none;
-    border: none;
-    border-bottom: 2px solid transparent;
+    border: 1px solid transparent;
+    border-radius: 999px;
     color: var(--muted);
-    padding: 8px 14px;
+    padding: 8px 16px;
     font-size: 1rem;
   }
   .tabs button[aria-selected="true"] {
     color: var(--ink);
-    border-bottom-color: var(--ink);
+    background: var(--panel);
+    border-color: var(--line);
   }
   form {
     display: flex;
@@ -90,7 +166,7 @@
     color: var(--ink);
     background: var(--panel);
     border: 1px solid var(--line);
-    border-radius: 3px;
+    border-radius: var(--radius-input);
   }
   textarea:focus,
   select:focus,
@@ -124,7 +200,7 @@
     color: var(--ink);
     background: var(--panel);
     border: 1px solid var(--line);
-    border-radius: 3px;
+    border-radius: var(--radius-input);
   }
   input[type="url"]:focus,
   input[type="text"]:focus,
@@ -139,7 +215,7 @@
   }
   fieldset.field {
     border: 1px solid var(--line);
-    border-radius: 3px;
+    border-radius: var(--radius-input);
     padding: 10px 14px;
     margin: 0;
   }
@@ -154,7 +230,7 @@
     color: var(--paper);
     background: var(--ink);
     border: 1px solid var(--ink);
-    border-radius: 3px;
+    border-radius: 999px;
     cursor: pointer;
   }
   button:disabled { opacity: 0.55; cursor: wait; }
@@ -166,15 +242,53 @@
   .error {
     border: 1px solid var(--line);
     border-left: 3px solid #9c3d2e;
+    border-radius: var(--radius-box);
     background: var(--panel);
     padding: 12px 16px;
     margin-top: 20px;
   }
   .error p { margin: 0; }
+  .error .next-step {
+    margin-top: 10px;
+    color: var(--muted);
+    font-size: 0.94rem;
+  }
+  .error .next-step button { margin-top: 2px; }
   .error .code {
     font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
     font-size: 0.82rem;
     color: var(--muted);
+    margin-top: 10px;
+  }
+  .tour {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-box);
+    background: var(--panel);
+    padding: 18px 22px;
+    margin-bottom: 28px;
+  }
+  .tour h2 { margin-bottom: 6px; }
+  .tour p { margin: 0 0 6px; max-width: 62ch; }
+  .panel-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 14px;
+  }
+  .panel-actions button {
+    background: var(--panel);
+    color: var(--ink);
+  }
+  .panel-actions button.primary {
+    background: var(--ink);
+    color: var(--paper);
+  }
+  #panel-settings .field { margin-bottom: 16px; max-width: 560px; }
+  #panel-settings h3 { font-size: 1.1rem; font-weight: normal; margin: 26px 0 6px; }
+  ul.failures .failure-note {
+    color: var(--muted);
+    display: block;
+    font-size: 0.9rem;
   }
   section.result { margin-top: 8px; }
   h2 {
@@ -203,6 +317,7 @@
   }
   .warnings {
     border: 1px solid var(--line);
+    border-radius: var(--radius-box);
     background: var(--panel);
     padding: 10px 16px;
     margin: 16px 0;
@@ -213,6 +328,7 @@
     word-wrap: break-word;
     background: var(--panel);
     border: 1px solid var(--line);
+    border-radius: var(--radius-box);
     padding: 18px;
     font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
     font-size: 0.86rem;
@@ -260,6 +376,7 @@
     width: 100%;
     height: 480px;
     border: 1px solid var(--line);
+    border-radius: var(--radius-box);
     background: #ffffff;
     margin: 12px 0;
   }
@@ -273,6 +390,21 @@
   #playground-tools button { margin: 0 8px 14px 0; }
   #snippet-output,
   #share-link-output { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 0.86rem; }
+  textarea { resize: vertical; }
+  #snippet-output { max-height: 60vh; }
+  /* Wide tables scroll inside their panel instead of stretching the
+     page on a narrow screen. */
+  #keys-output, #endpoints-output { overflow-x: auto; }
+  @media (max-width: 640px) {
+    main { padding: 28px 14px 48px; }
+    h1 { font-size: 1.9rem; }
+    .tabs button { padding: 8px 10px; }
+    table.receipt th { width: auto; padding-right: 8px; }
+    form > button { flex: 1 1 100%; }
+    .schema-builder-row .field,
+    .action-row .field { flex: 1 1 100%; }
+    #pick-frame { height: 360px; }
+  }
   table.endpoints { margin-top: 12px; }
   table.endpoints th { width: auto; }
   table.endpoints .method {

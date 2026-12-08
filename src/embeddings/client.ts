@@ -87,9 +87,9 @@ export async function embeddingsForText(
     });
     status = response.status;
     responseText = await response.text();
-  } catch (error) {
+  } catch {
     throw new EmbeddingsError(
-      `Embeddings were asked for, but the embeddings endpoint could not be reached. Endpoint said: ${error instanceof Error ? error.message : String(error)}`,
+      'Embeddings were asked for, but the embeddings endpoint could not be reached. Check that the endpoint is running and that PAGEGLEAN_EMBEDDINGS_BASE_URL is right.',
     );
   }
   if (responseText.length > MAX_RESPONSE_BYTES) {
