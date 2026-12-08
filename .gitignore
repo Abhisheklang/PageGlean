@@ -2,4 +2,10 @@ node_modules/
 dist/
 *.log
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+coverage/
 .DS_Store
+__pycache__/

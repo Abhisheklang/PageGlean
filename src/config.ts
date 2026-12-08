@@ -5,6 +5,7 @@ export interface AppConfig {
   port: number;
   userAgent: string;
   allowPrivateAddresses: boolean;
+  allowBenchmarkRange: boolean;
   hostMinIntervalMs: number;
   minTextChars: number;
   fetchTimeoutMs: number;
@@ -12,6 +13,9 @@ export interface AppConfig {
   rendererPython: string;
   maxRedirects: number;
   maxBodyBytes: number;
+  maxConcurrentScrapes: number;
+  rateLimitMax: number;
+  rateLimitWindowMs: number;
 }
 
 function readInt(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
@@ -26,6 +30,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     port: readInt(env, 'PORT', 3000),
     userAgent: USER_AGENT,
     allowPrivateAddresses: env.PAGEGLEAN_ALLOW_PRIVATE === '1',
+    allowBenchmarkRange: env.PAGEGLEAN_ALLOW_BENCHMARKING === '1',
     hostMinIntervalMs: readInt(env, 'PAGEGLEAN_HOST_MIN_INTERVAL_MS', 250),
     minTextChars: readInt(env, 'PAGEGLEAN_MIN_TEXT_CHARS', 200),
     fetchTimeoutMs: readInt(env, 'PAGEGLEAN_FETCH_TIMEOUT_MS', 20000),
@@ -33,5 +38,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     rendererPython: env.PAGEGLEAN_RENDERER_PYTHON || 'python3',
     maxRedirects: 5,
     maxBodyBytes: 10 * 1024 * 1024,
+    maxConcurrentScrapes: readInt(env, 'PAGEGLEAN_MAX_CONCURRENT_SCRAPES', 8),
+    rateLimitMax: readInt(env, 'PAGEGLEAN_RATE_LIMIT_MAX', 60),
+    rateLimitWindowMs: readInt(env, 'PAGEGLEAN_RATE_LIMIT_WINDOW_MS', 60 * 1000),
   };
 }

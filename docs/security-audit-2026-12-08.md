@@ -1,0 +1,251 @@
+# PageGlean security audit, 8 December 2026
+
+Audit of PageGlean v0.1 against the PageGlean Security Standard (OWASP ASVS 5.0.0 Level 2, OWASP Top 10:2025, OWASP API Security Top 10 2023). Method: every finding below was demonstrated against the running service or the code path before it was fixed, then fixed at the source and retested. Suspicion alone was never coded against. The full test suite grew from 67 tests to 119, with a regression test for every fix.
+
+## Audit record
+
+| Field | Value |
+| --- | --- |
+| Git commit audited | f919e94 (v0.1, "Add Docker packaging") |
+| Fix commits | Local commits on top of f919e94, listed per finding. Not pushed; the maintainer deploys. |
+| Lockfile | package-lock.json, SHA-256 begins cf9bdf32b287fc0a, 206 packages, all with integrity hashes |
+| Deployed image digest | None. The audit machine has no Docker and no image was built. Recorded as such, not estimated. |
+| Docker version | None. Docker is not installed on the audit machine. All Docker runtime items are marked Unverified; only file level review was possible. |
+| Host | Linux VM, Node 24.22.1, tests run as root in a sandbox with an HTTP egress proxy |
+| Base under test | The service run locally from the audited tree (ports 3210 and ephemeral test ports), plus the guard, fetcher and browser helper exercised directly |
+| Environment note | This machine's DNS answers public names with placeholder addresses from 198.18.0.0/15 (a fake IP proxy setup), and loopback UDP is not delivered in the audit sandbox. Both facts shaped two test methods below and are stated where they matter. |
+
+## Release decision
+
+**Pass with dated exceptions.**
+
+No release blocker from Section 1 or Section 3 of the standard remains open. The internal canary used in testing is not reachable through the API, the fetcher, or the browser path after the fixes. Twelve checklist items are marked Fail; every one carries a dated exception with an owner, a reason, and a compensating control in the exceptions table. Thirteen items are Unverified, each with the reason it could not be tested here.
+
+## Counts
+
+266 checklist items, counted line by line from the standard.
+
+| Section | Items | Pass | Fail | Not applicable | Unverified |
+| --- | --- | --- | --- | --- | --- |
+| 1. Audit basis and release rule | 8 | 7 | 0 | 0 | 1 |
+| 2. OWASP risk map | 6 | 5 | 0 | 1 | 0 |
+| 3. SSRF standard | 66 | 55 | 3 | 7 | 1 |
+| 4. ASVS essentials for the API | 67 | 37 | 2 | 28 | 0 |
+| 5. HTTP security headers | 27 | 23 | 0 | 4 | 0 |
+| 6. Dependency and supply chain | 26 | 11 | 6 | 5 | 4 |
+| 7. Docker and container hardening | 28 | 21 | 0 | 3 | 4 |
+| 8. Secrets and configuration | 23 | 13 | 1 | 8 | 1 |
+| 9. What changed in 2025 and 2026 | 8 | 6 | 0 | 1 | 1 |
+| 10. Audit result format | 7 | 7 | 0 | 0 | 0 |
+| **Total** | **266** | **185** | **12** | **57** | **12** |
+
+Not applicable marks are mostly Section 4.1 and 4.2 (the `pg-` API key and ownership rules; v0.1 has no keys, accounts, jobs, or stored objects) and Section 3.7 (network layer rules written for a multi container deployment; v0.1 ships one container). They are summarised under "Not applicable" below.
+
+## Findings, evidence, fixes, retests
+
+### F1. DNS rebinding: the fetcher connected to addresses the guard never validated
+
+- Standard: 3.4. OWASP: A01, API7. CWE-918, CWE-441.
+- Component: src/guard/checkUrl.ts, src/net/httpClient.ts.
+- Evidence (pre-fix): the guard resolved a hostname, checked the answers, and threw the addresses away; the HTTP client resolved the name again on its own. Proof used a resolver split, because loopback UDP is not delivered in this sandbox and a live rebinding DNS server could not be run here: the guard's resolver (node:dns/promises) was mocked to answer the public address 93.184.216.34 for the name `localhost`, while the system resolver the fetcher uses maps that name to 127.0.0.1, where a canary server listened on port 8899. The fetch returned HTTP 200 with the canary body ("CANARY INTERNAL PAGE") and the canary logged the hit. The validated answer and the connected address were different addresses from different lookups, which is the rebinding fault in full.
+- Fix: validation now returns the validated address set, and direct connections use an undici dispatcher whose connector resolves only to those addresses. The hostname is untouched, so the Host header, TLS server name, and certificate verification still use the real name. When a proxy is configured the proxy resolves the name itself; that hop cannot be bound and the README says so.
+- Retest: the same canary test now fails the fetch and the canary records zero hits. It is a committed regression test (tests/security-fetch.test.ts). The live check still scrapes five public sites successfully.
+
+### F2. The browser renderer applied no address policy to its own requests
+
+- Standard: 3.6. OWASP: A01, API7. CWE-918.
+- Component: tools/render_page.py.
+- Evidence (pre-fix): a fixture page with almost no static text (so the scrape escalated to the browser) ran a script that fetched a second loopback URL the guard had never seen as a target. The rendered markdown returned to the caller contained that URL's body, marker CANARY-MARKER-4417. The helper had no request interception at all.
+- Fix: the helper now intercepts every request (navigations, redirects, subresources) and applies the same policy as the Node guard: scheme, credentials, ports, internal names, and classification of every resolved address, with the IPv6 rules mirrored in Python, including mapped, NAT64, 6to4, Teredo, and compatible forms. DNS over HTTPS is switched off in Chromium so the browser uses the same system resolver the check uses. The Node side passes the two policy switches (private allowed, benchmarking allowed) to the helper.
+- Retest: with the policy on, the same attacker page renders nothing of the canary and the canary is not hit; with the operator's private switch on, the page renders as before. A parity test checks the Python classifier against the address forms in the Node test set.
+- Residual, recorded as an exception: Chromium resolves a name again when it connects, so the browser cannot be pinned to the checked addresses the way the plain fetcher is. The check runs per request and fails closed, which shrinks the window; it does not close it. The README's Limits section states this.
+
+### F3. Translated and special IPv6 forms were classified by their outer text
+
+- Standard: 3.3. OWASP: A01, API7. CWE-918.
+- Component: src/guard/ipRules.ts.
+- Evidence (pre-fix), each address run through the classifier and, where noted, through the full URL check with a public DNS answer: `64:ff9b::a9fe:a9fe` (NAT64 form of 169.254.169.254) allowed; `64:ff9b::7f00:1` (127.0.0.1) allowed; `100::1` and `100:0:0:0::1` (discard-only range) allowed; `::7f00:1` and `0:0:0:0:0:0:7f00:1` (IPv4-compatible 127.0.0.1) allowed end to end; `2002:7f00:1::1` (6to4 embedding 127.0.0.1) allowed.
+- Fix: the classifier now parses IPv6 properly and judges translated forms by the address they reach: IPv4-mapped, IPv4-compatible, NAT64 well-known (translated), NAT64 local-use (blocked outright), 6to4, and Teredo. It also blocks 100::/64 and 3fff::/20, and requires what is left to sit in the global unicast range 2000::/3, so an unlisted special range fails closed instead of slipping through a short deny list.
+- Retest: every form above is blocked, and public translated forms (for example `64:ff9b::808:808`, the NAT64 form of 8.8.8.8) still pass. Covered by tests/ipRules.test.ts.
+
+### F4. 198.18.0.0/15 was allowed by default
+
+- Standard: 3.3 (the range is in the minimum fail set). OWASP: A01, API7. CWE-918.
+- Component: src/guard/ipRules.ts, src/config.ts.
+- Evidence (pre-fix): the classifier deliberately did not block the benchmarking range, because this machine's DNS returns its addresses for public hosts; a live scrape depended on that gap.
+- Fix: the range is blocked by default like every other special range. The exception moved into an explicit opt-in, PAGEGLEAN_ALLOW_BENCHMARKING=1, documented in the README's configuration table and logged as a warning at startup. It is an operator setting only; no request can turn it on.
+- Retest: blocked by default and allowed with the opt-in, in tests at both the classifier and URL level. The live check was run with the opt-in on this machine and scraped all five public pages, so the fake IP environment keeps working through the documented switch.
+
+### F5. URL policy gaps: credentials, ports, internal names, parser tricks
+
+- Standard: 3.2, 3.3. OWASP: A01, API7, API8. CWE-918, CWE-441.
+- Component: src/guard/checkUrl.ts.
+- Evidence (pre-fix), each through the full URL check with a public DNS answer: `http://user:pass@public.example/` allowed; ports 8080 and 22 allowed; `localhost`, `printer.local`, and `metadata.google.internal` allowed when their DNS answers were public; a backslash form (`http://example.com\@127.0.0.1/`) and a URL with an embedded tab allowed, because the parser silently repairs both.
+- Fix: the guard now rejects credentials in the URL, any port other than 80 and 443, the internal names (localhost, *.localhost, *.local, *.home.arpa, metadata.google.internal), any raw input containing whitespace, control characters, or backslashes before parsing, percent encoded hosts, single-label hostnames (which depend on resolver search domains), and URLs over 8192 characters. A trailing dot is handled by one written rule: the parser's form is the value resolved, checked, and connected to. The cloud metadata addresses named in the standard (169.254.169.254, 169.254.170.2, 169.254.170.23, fd00:ec2::254) are covered by the blocked ranges 169.254.0.0/16 and fc00::/7.
+- Retest: each form is covered by a named test in tests/checkUrl.test.ts. Hex, octal, and integer IPv4 forms (0x7f.1, 0177.0.0.1, 2130706433, 0) were checked and were already blocked before the fix, because the parser canonicalises them to dotted IPv4 and classification catches them; they are regression tests now.
+
+### F6. Blocked errors revealed the resolved address
+
+- Standard: 3.8, API3. OWASP: A01, A02. CWE-918, CWE-209.
+- Component: src/guard/checkUrl.ts.
+- Evidence (pre-fix): POST /api/scrape with `{"url":"http://localhost:3210/health"}` answered BLOCKED_ADDRESS with the message "This URL resolves to ::1, a private or reserved network address". The caller supplied a name; the service disclosed what it resolved to. That is a probing oracle for internal networks.
+- Fix: every blocked destination returns one generic message with no resolved address, no DNS answer, and no internal hostname. Which rule fired (port, internal name, address classification) and the redirect hop are recorded on the error object for the server log only.
+- Retest: the same request now returns the generic message; a test asserts the resolved address never appears in a blocked error message, and the API test asserts the response body for a name based block contains neither ::1 nor 127.0.0.1.
+
+### F7. No security headers anywhere
+
+- Standard: Section 5. OWASP: A02, API8. CWE-693.
+- Component: src/app.ts, public/ (playground).
+- Evidence (pre-fix): responses from /, /health, the API, and error paths carried no Content-Security-Policy, X-Content-Type-Options, X-Frame-Options, Referrer-Policy, Permissions-Policy, cross-origin policies, or Cache-Control: no-store; the page was served with Cache-Control: public, max-age=0. X-Powered-By was correctly absent.
+- Fix: a header middleware sets the standard's values on every response, errors included. The playground page gets the standard's CSP target (with base-uri 'none', which is stricter than the target's 'self'); API and health responses get `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: no-store`, and `Cross-Origin-Resource-Policy: same-origin`. To make the page policy possible, the playground's inline style and script moved into public/styles.css and public/app.js. HSTS is sent on all responses and takes effect behind a TLS terminator.
+- Retest: tests assert the full header set separately on the page, a static asset, /health, an API error, and the JSON 404, and that no CORS allowance is emitted. The upgrade-insecure-requests token is not sent: the shipped deployment is plain HTTP behind an operator's terminator, and the token would break the local HTTP deployment; the standard makes it conditional on an all-HTTPS surface.
+
+### F8. Oversized request bodies produced a 500 with internal detail, and the limit was twice the standard
+
+- Standard: 4.3, 4.5. OWASP: A02, A10, API4. CWE-209, CWE-400.
+- Component: src/app.ts.
+- Evidence (pre-fix): a 100 KB JSON body answered HTTP 500, code INTERNAL, with the body parser's own words "request entity too large" inside the message. A 40 KB body was accepted, against the standard's 32 KiB cap.
+- Fix: the JSON limit is 32 KB, and the error handler maps the parser's too-large signal to a clean 413 with a plain message. Malformed JSON stays a generic 400.
+- Retest: a test posts a body over 32 KB and asserts 413, the PAYLOAD_TOO_LARGE code, and that the parser's wording does not appear. Verified again by hand against the running server after the fix.
+
+### F9. Response size limits were enforced only after a full download
+
+- Standard: 4.6, API4, API10. OWASP: A06. CWE-400.
+- Component: src/net/httpClient.ts.
+- Evidence (pre-fix): a fixture endpoint streaming 8 MiB in chunks with no content-length, against a 1 MiB limit: the server managed to write all 8,388,608 bytes before the client rejected the body, because the body was read into a string first and measured second. A gzip response expanding to 8 MiB was likewise decompressed in full before the same check fired.
+- Fix: the body is read as a stream and counted as it arrives, after decompression, and the read is cancelled the moment the count passes the limit.
+- Retest: the chunked test now rejects with the size error and the server writes under 4 MiB of the 8 MiB (it stops when the client cancels); the gzip test rejects by expanded size. Both are committed tests.
+
+### F10. Redirect chains were bounded per hop, not by one deadline; body read errors escaped as 500s
+
+- Standard: 4.6, 4.5, A10. OWASP: A06, A10. CWE-400, CWE-209.
+- Component: src/net/httpClient.ts, src/app.ts.
+- Evidence (pre-fix): two redirect hops of 900 ms each, with the fetch timeout set to 1200 ms, completed successfully in 1809 ms, because each hop got its own fresh timeout. Separately, a target that dripped one byte at a time made the API answer HTTP 500 with the platform's raw message "The operation was aborted due to timeout" in the body, because errors from reading the body were never wrapped by the fetcher and fell into the 500 handler, which printed internal detail.
+- Fix: one deadline is computed when a fetch starts and shared by every hop and the body read; the remaining time is what each hop gets. Every fetch and read error is classified inside the fetcher into a plain timeout or a plain fetch failure; platform error text, which can contain internal addresses and ports, never reaches a caller. The 500 handler itself no longer includes internal detail either: it returns a generic message and the request ID, and writes the real error to the server log.
+- Retest: the slow chain now fails at about 1200 ms with the timeout message; the drip target now produces a 502 with the plain timeout message and no platform wording. Both are committed tests.
+
+### F11. No inbound rate limit and no concurrency bound on the API
+
+- Standard: 4.6, API4, API6. OWASP: A06. CWE-400, CWE-770.
+- Component: src/app.ts, src/security/inbound.ts, src/config.ts.
+- Evidence (pre-fix): 20 concurrent scrape requests against a slow fixture were all in flight at the target at once (the fixture recorded a maximum concurrency of 20), and no request was ever answered 429. The only limiter in the service spaced outbound requests per target host; nothing bounded what callers could do to the service.
+- Fix: a per source address rate limit (default 60 requests per minute) and a global in-flight scrape cap (default 8) now run before validation, so blocked and failed attempts consume budget too. Both answer 429 with Retry-After. Callers are keyed by the socket address; Express `trust proxy` is not set, so forwarding headers cannot choose a caller's identity. Both limits are configurable (PAGEGLEAN_RATE_LIMIT_MAX, PAGEGLEAN_RATE_LIMIT_WINDOW_MS, PAGEGLEAN_MAX_CONCURRENT_SCRAPES).
+- Retest: a test with a limit of 3 gets three answers then a 429 with a positive Retry-After; a test with a cap of 2 against the slow fixture gets exactly 2 successes and 4 refusals, and the fixture never sees more than 2 concurrent requests.
+- Partial, recorded as an exception: blocked and browser scrapes do not yet have stricter separate tiers; they consume the same budget. Tiered limits belong with the per key limits of the API key phase.
+
+### F12. A hung renderer process was never killed
+
+- Standard: 3.6, 4.6. OWASP: A06. CWE-400.
+- Component: src/render/browserEngine.ts.
+- Evidence (pre-fix): with the browser timeout configured at 1000 ms and the renderer pointed at a script that sleeps for 120 seconds, the scrape promise was still pending after 8000 ms. The Python helper had its own page timeout, but nothing on the Node side bounded the child process.
+- Fix: the child is killed with SIGKILL when the page budget plus a startup grace period (15 seconds by default) passes, and helper output is capped at 32 MB with the same kill.
+- Retest: the sleeper test now rejects with a plain RENDER_FAILED message well inside 10 seconds.
+
+### F13. Wrong methods and unknown routes fell through to the framework default
+
+- Standard: 4.2, API8, API9. OWASP: A02.
+- Component: src/app.ts.
+- Evidence (pre-fix): GET /api/scrape answered Express's default HTML 404 page, with no JSON shape and no security headers; unknown routes answered the same page.
+- Fix: /api/scrape and /health answer 405 with an Allow header for other methods, and every unmatched route answers a JSON 404 in the standard error shape. The route inventory of the running app is: GET / (playground), GET /styles.css, GET /app.js, GET /health, POST /api/scrape. Nothing else is served.
+- Retest: tests assert 405 with Allow for both routes and the JSON 404 shape with headers.
+
+### F14. /health disclosed the version; errors carried no correlation ID; there was no security logging
+
+- Standard: 4.2, 4.5. OWASP: A02, A09. CWE-200, CWE-778.
+- Component: src/app.ts, src/security/log.ts.
+- Evidence (pre-fix): GET /health returned {"ok": true, "version": "0.1.0"} to any caller. Error bodies had no request identifier. The service wrote no structured logs of any kind, so an SSRF block left no record.
+- Fix: /health returns liveness only, {"ok": true}. Every error body carries a request ID that matches the X-Request-Id header. Structured JSON log lines now record request completion (method, path without query string, status, duration, source address) and the security events ssrf_blocked (with target host, rule, classification, and redirect hop), rate_limited, concurrency_limited, body_too_large, validation_failed, scrape_failed, and server_error. Values are JSON encoded, so a hostile hostname cannot forge a log line. Bodies, query strings, and credentials are never logged.
+- Retest: the health test asserts the response has exactly one key; the API test asserts the error body's request ID equals the header; the log lines were read back from a running server during the audit and match the shapes above.
+- Partial, recorded as an exception: there is no alerting. No alert infrastructure exists in v0.1; the structured events are the compensating control an operator can alert on.
+
+### F15. Request bodies accepted unknown fields silently
+
+- Standard: 4.3, API3. OWASP: A02.
+- Component: src/app.ts.
+- Evidence (pre-fix): a body carrying extra fields, including `__proto__` and a caller supplied `allowPrivate`, was accepted and the extra fields silently dropped. The injected fields had no effect (checked: a loopback URL stayed blocked, and Object.prototype was unchanged after pollution attempts), but the standard requires unknown fields to fail or be ignored by a written rule, and silent dropping is how a future internal field becomes settable by accident.
+- Fix: the request schema is strict. Unknown fields fail with a 400 that names the field. Prototype pollution attempts are refused by the same rule, and a regression test proves the process state is unchanged afterwards.
+- Retest: tests cover the extra field refusal, the allowPrivate injection attempt, and the pollution payloads.
+
+### F16. Docker files ran as root and set no runtime limits
+
+- Standard: Section 7, 6.3. OWASP: A02, A03.
+- Component: Dockerfile, docker-compose.yml, .dockerignore (new).
+- Evidence (pre-fix), file level: no USER directive (the container ran as root), no HEALTHCHECK, the base image referenced by tag only, and the Compose file set no capability drops, no no-new-privileges, no read-only filesystem, and no CPU, memory, or process limits, with `restart: unless-stopped`. There was no .dockerignore, so the build context included the Git directory and any local environment files.
+- Fix: the runtime stage copies files with node ownership and runs as USER node; a HEALTHCHECK calls /health without external network; Compose sets user node, cap_drop ALL, no-new-privileges, a read-only root filesystem with a size-limited tmpfs at /tmp (the browser needs writable temporary space), memory, CPU, process, and file descriptor limits, and `restart: "on-failure:3"`. A .dockerignore excludes .git, environment files, node_modules, dist, coverage, logs, docs, tests, and scripts. .gitignore gained .env.*, key and certificate patterns, and coverage/.
+- Retest: file level only. Docker is not installed on the audit machine, so no image was built and no runtime behaviour is claimed. Every runtime item in Section 7 is marked Unverified, and the base image digest pin is an open exception: the registry lookup needed to obtain the digest could not be completed in this environment.
+
+## Checked and cleared
+
+These were tested and passed before any fix, and are regression covered now:
+
+- Hex, octal, and integer IPv4 forms (0x7f.1, 0177.0.0.1, 2130706433, 0) are blocked: the URL parser canonicalises them to dotted IPv4 and classification catches them.
+- IPv4-mapped IPv6 forms of private addresses (::ffff:127.0.0.1, ::ffff:0a00:1) are blocked.
+- A hostname whose DNS answers mix public and private addresses is blocked as a whole.
+- CORS: a cross-origin POST receives no Access-Control-Allow-Origin. Denied by default.
+- Malformed JSON and wrong content types return a generic 400.
+- Prototype pollution: `__proto__`, `constructor`, and `prototype` keys in bodies and query strings did not pollute Object.prototype (now also refused by the strict schema).
+- Caller supplied fields cannot change server behaviour: an `allowPrivate` field in the body left a loopback URL blocked (now refused outright by F15).
+- XXE and hostile HTML: a fixture page carrying an XXE doctype and entity references was extracted without reading any local file and without executing anything; the converter (cheerio in HTML mode plus turndown) treats page content as data. The playground inserts all fetched content with textContent and DOM construction, never as markup, and the CSP in F7 is a second layer behind that.
+- TLS: no certificate bypass exists anywhere in the source or the helper (searched for rejectUnauthorized and equivalents: none).
+- Secrets: the working tree and the full Git history were scanned. No real secret appears anywhere. The only matches were a `file:///etc/passwd` string inside a test case and the helper reading the operator's own proxy credentials from environment variables, which is its documented job. No .env file appears in any commit.
+- Redirect hops are revalidated with the full policy, and the binding in F1 covers every hop, so a redirect to a private address fails the same way a direct one does.
+- robots.txt fetches go through the same guarded fetcher as page fetches; a robots fetch failure is treated as "no restriction" for the crawl decision, but the page fetch itself stays guarded, so the failure opens nothing.
+
+## Dependency triage
+
+`npm audit` cannot run in this environment: the registry audit endpoint answers 403 through the egress proxy (policy zz_managed_internal_spaces_package_registries). Triage was done through the OSV API instead, querying every locked package. `npm audit signatures` was attempted and produced no result through the same blocked path; it is recorded as Unverified, not passed.
+
+Production dependencies (92 unique name and version pairs):
+
+- zod 3.25.76: GHSA-mrhx-c7xc-m3w5 (CVE-2023-54404), memory exhaustion when validating oversized constrained collections. Not reachable in PageGlean: the only schema validates one string field, there is no array or collection schema anywhere, and request bodies are capped at 32 KB. Recorded as a dated exception; revisit at the next zod upgrade.
+- No other production advisories.
+
+Development dependencies (113 pairs), none of which ship in the production image (`npm ci --omit=dev`):
+
+- vitest 3.2.7 and @vitest/mocker 3.2.7: GHSA-82fw-gwwq-j7x9 (path traversal and arbitrary file read through the mocker, fixed in vitest 4.1.11) and GHSA-qxg6-89mg-rqv8 (code injection through unauthenticated mock registration). Both need the Vitest API or UI server; this project only ever runs `vitest run`, which starts neither.
+- tinypool 1.1.1: GHSA-5gmw-xhrv-c9v3 and GHSA-85c8-ppgw-ccpr (a prototype pollution gadget leading to code execution, fixed in tinypool 2.1.1). The gadget needs attacker controlled worker options; the worker options here come from the repository's own configuration.
+- There is no CI in this repository yet, so none of these run anywhere but a developer machine. Recorded as a dated exception; revisit at the next development dependency refresh.
+
+## Exceptions (dated)
+
+Owner for all exceptions: the repository owner. An exception that passes its expiry without review fails the next audit.
+
+| # | Item | Reason | Compensating control | Expiry |
+| --- | --- | --- | --- | --- |
+| E1 | 3.6: the browser cannot be pinned to the checked addresses (F2 residual) | Chromium resolves at connect time; Playwright cannot pin a connection to a validated address | Every request is checked before it is sent and fails closed; DNS over HTTPS is off so the browser uses the checked resolver | Review at the multi container phase, or 2027-06-30 |
+| E2 | 3.6: the browser runs as a child process in the same container, not a separate worker container | v0.1 ships as one container by design (web version with Docker support) | Separate process, fresh browser context per render, no stored profile, no credentials, container runs as a non-root user | At the multi container phase, or 2027-06-30 |
+| E3 | 3.8 and 4.5: no alerting on repeated SSRF blocks or other security events | No alert infrastructure exists in v0.1 | Structured security events are logged in a form an operator can alert on; rate limits throttle repeats | At the API key phase, or 2027-03-31 |
+| E4 | 4.6: no stricter rate tiers for blocked or browser traffic | Tiered limits are designed with per key limits | Blocked and failed attempts consume the same rate and concurrency budget as successful scrapes | At the API key phase, or 2027-03-31 |
+| E5 | 6.1: dependency install scripts are not individually reviewed or disabled | Small, mainstream, lockfile pinned dependency set | Installs for the image run `npm ci` in a build stage; the lockfile records integrity hashes for every package | Before the next release, or 2027-01-31 |
+| E6 | 6.2: no Dependabot or Renovate configuration, no SBOM | Repository automation has not been set up for this project yet | Dependency changes are reviewed by hand against the lockfile; this audit's OSV triage is the current record | Before the next release, or 2027-01-31 |
+| E7 | 6.2 and 6.3: the base image is not pinned by digest | The registry lookup needed to obtain the digest could not be completed in the audit environment | The reference is the official node:24-bookworm-slim tag; the pin is a one line change once the digest is in hand | Before the next release, or 2027-01-31 |
+| E8 | 6.3: Chromium ships in the same image as the API | Single container design for v0.1, as in E2 | The helper is a separate process with no credentials and a fresh profile per render | At the multi container phase, or 2027-06-30 |
+| E9 | 8.3: invalid configuration values fall back to defaults instead of stopping the process | The fallback values are the safe defaults, so a malformed value cannot weaken a control | Safe defaults for every security relevant setting; the two guard weakening switches log a warning at startup | At the API key phase, or 2027-03-31 |
+| E10 | 6.1: zod advisory GHSA-mrhx-c7xc-m3w5 remains in the lockfile | The vulnerable code path is not reachable (see dependency triage) | No collection schemas exist; request bodies are capped at 32 KB | At the next zod upgrade, or 2027-06-30 |
+| E11 | 6.1: vitest and tinypool advisories remain in development dependencies | The vulnerable code paths are not reachable (see dependency triage) | Development dependencies are excluded from the production image; no CI runs them | At the next development dependency refresh, or 2027-02-28 |
+| E12 | 3.3: 198.18.0.0/15 can be allowed by the operator switch PAGEGLEAN_ALLOW_BENCHMARKING | Some development networks answer public names with placeholder addresses from this range; without the switch nothing public can be fetched there | Blocked by default; the switch is operator only, documented, and warned about at startup | While the fake IP development environment is in use; review 2027-06-30 |
+
+## Unverified (could not be tested in this environment)
+
+- Section 1 and 3.7: SSRF tests from inside a deployed container, and every network layer control (egress firewalling, container networks, metadata service hardening). Docker is not installed on the audit machine and v0.1 has no multi container deployment to test against.
+- Section 6.1: `npm audit` at release level and `npm audit signatures`. The registry endpoints are blocked by the egress proxy policy here; OSV triage stands in for the audit, and signatures have no stand-in.
+- Section 6.2: Dependabot alert settings (a GitHub platform setting, not visible from this environment) and pre-deployment image scanning (no scanner and no image here).
+- Section 7: every runtime property of the container (identity in practice, seccomp and AppArmor state, read-only filesystem behaviour, resource limit behaviour under load, the memory exhaustion test, and the deployed configuration capture). The files were fixed and reviewed line by line; the running behaviour is unproven until someone builds the image.
+- Section 8.2: the newest image layers (no image exists here). The full Git history was checked.
+- Section 9: the CIS Docker Benchmark version matching (no deployed Docker version exists to match against).
+
+## Not applicable (summary)
+
+- Section 4.1 (all 15 items) and the ownership items of 4.2: v0.1 has no API keys, accounts, jobs, stored results, or exports. These sections become release gates before `pg-` keys ship, exactly as the standard states.
+- Section 3.7 (7 of 8 items): the network layer rules assume separate fetcher, browser, and API containers. The v0.1 deployment is a single container on the operator's own machine; there is no internal network for the fetcher to be separated from. They become gates if the deployment shape changes.
+- Section 4.3: query parameter rules (the API takes no query parameters), export filenames, and archive handling (no such features).
+- Section 4.4: cookie and session rules (the API sets no cookies), CSRF (no cookie authenticated state changes), download rules (no downloads), hosted TLS (the app serves HTTP; TLS belongs to the operator's terminator, and HSTS is sent for that case), and markdown rendering rules (PageGlean returns markdown as data and renders none of it).
+- Section 5.1: upgrade-insecure-requests (conditional on an all-HTTPS surface; see F7). Section 5.3: download and fingerprinting rules (no downloads; no fingerprinted assets).
+- Section 6.2: GitHub Actions items (no workflows exist). Section 6.3: the base image rebuild cycle (no release cycle exists yet). Section 7.1: build secrets (none are used). Section 7.3: Docker daemon and host update items (operator host properties). Section 8.1: secret delivery, scope, and rotation items (v0.1 uses no secrets). Section 8.2: the npm package allowlist (the package is not published) and .env.example (no template is committed). Section 8.3: backups (none leave the host). Section 9: the LLM review (no LLM feature in v0.1).
+
+## Test evidence
+
+- Full suite after the fixes: 119 tests, all passing, when the Playwright Python environment is available; 118 passing and 1 skipped (the browser escalation test) without it. Baseline before the audit: 66 passing, 1 skipped.
+- New or extended suites: tests/security.test.ts (headers, methods, body handling, request IDs, inbound limits, hostile content), tests/security-fetch.test.ts (connection binding canary, proxied fetching, size limits on the wire, total deadline, renderer kill, browser helper policy and classifier parity), plus extended cases in tests/ipRules.test.ts, tests/checkUrl.test.ts, tests/api.test.ts, and a slow route with a concurrency counter in tests/fixtureServer.ts.
+- Live check after the fixes, run with PAGEGLEAN_ALLOW_BENCHMARKING=1 on this machine: five public pages scraped, four clean and one (example.com) with the known warning that Chromium cannot reach live sites through this machine's proxy. Results in docs/live-scrape-results.md.
+- Every pre-fix proof in this report was rerun after its fix and now fails closed or behaves as specified.

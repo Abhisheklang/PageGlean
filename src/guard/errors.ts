@@ -3,6 +3,10 @@
 export class ScrapeError extends Error {
   readonly code: string;
   readonly httpStatus: number;
+  // Internal detail for the server log only: which rule fired, at which
+  // redirect hop, and similar facts an operator needs. It is never copied
+  // into a caller response.
+  logFields?: Record<string, string | number>;
 
   constructor(code: string, message: string, httpStatus = 400) {
     super(message);

@@ -67,9 +67,10 @@ describe('the HTTP API', () => {
   it('answers /health', async () => {
     const response = await fetch(`${strictApp.baseUrl}/health`);
     expect(response.status).toBe(200);
-    const json = (await response.json()) as { ok: boolean; version: string };
+    const json = (await response.json()) as { ok: boolean };
     expect(json.ok).toBe(true);
-    expect(json.version).toBe('0.1.0');
+    // Liveness only: no version or other build detail is served here.
+    expect(Object.keys(json)).toEqual(['ok']);
   });
 
   it('rejects a body with no url', async () => {
