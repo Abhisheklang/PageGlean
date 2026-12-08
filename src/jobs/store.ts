@@ -23,6 +23,10 @@ export interface JobPage {
   // Set on crawl pages when the crawl was given a goal: the page's
   // relevance score for that goal, from 0 to 1.
   relevanceScore?: number;
+  // Set on crawl pages when the crawl was asked to auto-tag: the
+  // page's tags, from the deterministic method in crawl/tags.ts. The
+  // same tags are written onto the page's snapshot metadata.
+  tags?: string[];
 }
 
 export interface JobFailure {

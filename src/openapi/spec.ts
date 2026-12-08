@@ -206,6 +206,12 @@ export const OPERATIONS: Operation[] = [
           allowExternalLinks: { type: 'boolean', default: false },
           goal: { type: 'string', maxLength: 300 },
           stopWhenScoreBelow: { type: 'number', minimum: 0, maximum: 1 },
+          autoTag: {
+            type: 'boolean',
+            default: false,
+            description:
+              'When true, each page gets tags from its own most frequent meaningful words (the title weighs three, each heading two, the opening text one), recorded on the page and its snapshot metadata.',
+          },
           budget: budgetSchema,
           webhook: webhookSchema,
         },

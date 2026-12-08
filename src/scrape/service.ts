@@ -171,6 +171,16 @@ export class ScrapeService {
     return (await this.scrapeInternal(rawUrl, options)).result;
   }
 
+  // Records tags on a stored snapshot, for the crawl's auto-tagging:
+  // the tags are computed from a finished scrape's markdown, so they
+  // can only be attached after the snapshot exists. A missing archive
+  // or snapshot is not an error; the tags simply live on the crawl
+  // result alone.
+  async attachSnapshotTags(snapshotId: string, tags: string[]): Promise<void> {
+    if (!this.snapshots || tags.length === 0) return;
+    await this.snapshots.setTags(snapshotId, tags).catch(() => undefined);
+  }
+
   // The scrape itself, with the raw HTML and the link anchor texts kept
   // alongside the public result. Extraction and the crawler build on
   // this; the API serves only the result.
