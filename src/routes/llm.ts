@@ -1,0 +1,287 @@
+import type { Express, Request, Response } from 'express';
+import { z } from 'zod';
+import type { AppConfig } from '../config.js';
+import { inferSchemaFromHtml } from '../extract/infer.js';
+import { ExtractService } from '../extract/service.js';
+import { parseExtractionSchema } from '../extract/schema.js';
+import { ScrapeError } from '../guard/errors.js';
+import { AskService } from '../llm/ask.js';
+import { groupEntities, type EntityInput } from '../llm/entities.js';
+import { refineInferredSchema } from '../llm/schemas.js';
+import type { ScrapeService } from '../scrape/service.js';
+import type { JobStore } from '../jobs/store.js';
+import type { SnapshotStore } from '../snapshots/store.js';
+import type { ConcurrencyGate } from '../security/inbound.js';
+import { logEvent } from '../security/log.js';
+import {
+  describeIssues,
+  methodNotAllowed,
+  rateLimitOrReply,
+  requestIdOf,
+  sourceKey,
+  type Limiter,
+} from './shared.js';
+
+// The language model endpoints: schema inference, ask-a-crawl and
+// entity clean-up. Each one has a deterministic route that works
+// with no provider configured; the provider route, when the operator
+// configured one, is recorded in the response as schemaSource or
+// answerSource, never silently mixed in.
+
+const urlField = z
+  .string()
+  .min(1, 'The url field is empty. Send a full web address.')
+  .max(4096, 'The url is longer than 4096 characters. Send a shorter address.');
+
+const inferRequest = z
+  .object({
+    url: urlField.optional(),
+    snapshotId: z.string().min(1, 'The snapshotId field is empty.').optional(),
+  })
+  .strict();
+
+const askRequest = z
+  .object({
+    question: z
+      .string()
+      .min(1, 'The question field is empty. Ask a question in words.')
+      .max(1000, 'The question is longer than 1000 characters. Shorten it.'),
+    crawlJobId: z.string().min(1, 'The crawlJobId field is empty.').optional(),
+    snapshotIds: z
+      .array(z.string().min(1, 'A snapshot ID is empty.'))
+      .min(1, 'Send at least one snapshot ID.')
+      .max(50, 'At most 50 snapshots can be asked about at once.')
+      .optional(),
+  })
+  .strict();
+
+const entityExtraction = z
+  .object({
+    url: urlField.optional(),
+    data: z.record(z.string(), z.unknown()),
+  })
+  .strict();
+
+const entitiesRequest = z
+  .object({
+    extractions: z
+      .array(entityExtraction)
+      .min(1, 'Send at least one extraction result.')
+      .max(200, 'At most 200 extraction results can be cleaned up at once.')
+      .optional(),
+    crawlJobId: z.string().min(1, 'The crawlJobId field is empty.').optional(),
+    schema: z.unknown().optional(),
+  })
+  .strict();
+
+export interface LlmRoutesDeps {
+  config: AppConfig;
+  scrapeService: ScrapeService;
+  extractService: ExtractService;
+  snapshots: SnapshotStore | null;
+  jobStore: JobStore;
+  limiter: Limiter;
+  gate: ConcurrencyGate;
+}
+
+export function registerLlmRoutes(app: Express, deps: LlmRoutesDeps): void {
+  const { config, scrapeService, extractService, snapshots, jobStore, limiter, gate } = deps;
+  const askService = new AskService(config, jobStore, snapshots);
+
+  const gated = async (
+    request: Request,
+    response: Response,
+    work: () => Promise<void>,
+  ): Promise<void> => {
+    if (!rateLimitOrReply(limiter, request, response)) return;
+    if (!gate.tryAcquire()) {
+      logEvent('warn', 'concurrency_limited', {
+        requestId: requestIdOf(response),
+        path: request.path,
+        active: gate.active,
+        source: sourceKey(request),
+      });
+      response
+        .status(429)
+        .setHeader('Retry-After', '5')
+        .json({
+          error: {
+            code: 'TOO_MANY_CONCURRENT',
+            message: 'The server is busy with other work. Try again in a few seconds.',
+            requestId: requestIdOf(response),
+          },
+        });
+      return;
+    }
+    try {
+      await work();
+    } finally {
+      gate.release();
+    }
+  };
+
+  app.post('/api/infer-schema', async (request: Request, response: Response, next) => {
+    try {
+      await gated(request, response, async () => {
+        const parsed = inferRequest.safeParse(request.body);
+        if (!parsed.success) {
+          throw new ScrapeError('INVALID_REQUEST', describeIssues(parsed.error));
+        }
+        const { url, snapshotId } = parsed.data;
+        if ((url === undefined) === (snapshotId === undefined)) {
+          throw new ScrapeError(
+            'INVALID_REQUEST',
+            'Send exactly one of url (infer from a live page) or snapshotId (infer from a stored snapshot).',
+          );
+        }
+        let html: string;
+        let title: string | null;
+        let source: Record<string, string>;
+        if (url) {
+          const internal = await scrapeService.scrapeInternal(url);
+          html = internal.html;
+          title = internal.result.title;
+          source = { url, finalUrl: internal.result.finalUrl };
+        } else {
+          if (!snapshots) {
+            throw new ScrapeError(
+              'SNAPSHOTS_DISABLED',
+              'The snapshot archive is turned off on this server (PAGEGLEAN_SNAPSHOTS=0), so there is no snapshot to infer from.',
+              404,
+            );
+          }
+          const stored = await snapshots.get(snapshotId as string);
+          if (!stored) {
+            throw new ScrapeError(
+              'SNAPSHOT_NOT_FOUND',
+              'No snapshot with that ID is stored. List the stored snapshots with GET /api/snapshots.',
+              404,
+            );
+          }
+          html = stored.html;
+          title = null;
+          source = { snapshotId: stored.meta.id, url: stored.meta.url };
+        }
+        const deterministic = inferSchemaFromHtml(html);
+        if (!deterministic) {
+          throw new ScrapeError(
+            'NO_STRUCTURED_DATA',
+            'No structured data was found on the page to infer a schema from. Inference reads JSON-LD, microdata, definition lists and two-column tables, and this page has none of them. Write the schema by hand, or build one in the playground.',
+          );
+        }
+        const built = await refineInferredSchema(config, deterministic, title);
+        logEvent('info', 'schema_inferred', {
+          requestId: requestIdOf(response),
+          schemaSource: built.schemaSource,
+        });
+        response.json({
+          ...source,
+          schema: built.schema,
+          schemaSource: built.schemaSource,
+          warnings: built.warnings,
+          ...(built.usage ? { usage: built.usage } : {}),
+        });
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.all('/api/infer-schema', (request: Request, response: Response) =>
+    methodNotAllowed(request, response, 'POST', 'Send a JSON body with a url or snapshotId.'),
+  );
+
+  app.post('/api/ask', async (request: Request, response: Response, next) => {
+    try {
+      await gated(request, response, async () => {
+        const parsed = askRequest.safeParse(request.body);
+        if (!parsed.success) {
+          throw new ScrapeError('INVALID_REQUEST', describeIssues(parsed.error));
+        }
+        const { question, crawlJobId, snapshotIds } = parsed.data;
+        if ((crawlJobId === undefined) === (snapshotIds === undefined)) {
+          throw new ScrapeError(
+            'INVALID_REQUEST',
+            'Send exactly one of crawlJobId (answer from a finished job) or snapshotIds (answer from stored snapshots).',
+          );
+        }
+        const sources = crawlJobId
+          ? askService.sourcesFromJob(crawlJobId)
+          : await askService.sourcesFromSnapshots(snapshotIds as string[]);
+        const result = await askService.ask(question, sources);
+        logEvent('info', 'ask_completed', {
+          requestId: requestIdOf(response),
+          answerSource: result.answerSource,
+          passages: result.passages.length,
+        });
+        response.json(result);
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.all('/api/ask', (request: Request, response: Response) =>
+    methodNotAllowed(request, response, 'POST', 'Send a JSON body with a question and a crawlJobId or snapshotIds.'),
+  );
+
+  app.post('/api/entities', async (request: Request, response: Response, next) => {
+    try {
+      await gated(request, response, async () => {
+        const parsed = entitiesRequest.safeParse(request.body);
+        if (!parsed.success) {
+          throw new ScrapeError('INVALID_REQUEST', describeIssues(parsed.error));
+        }
+        const { extractions, crawlJobId, schema: rawSchema } = parsed.data;
+        if ((extractions === undefined) === (crawlJobId === undefined)) {
+          throw new ScrapeError(
+            'INVALID_REQUEST',
+            'Send exactly one of extractions (extraction results to clean up) or crawlJobId with a schema (extract the job pages from their snapshots, then clean up).',
+          );
+        }
+        let inputs: EntityInput[];
+        if (extractions) {
+          inputs = extractions;
+        } else {
+          if (rawSchema === undefined) {
+            throw new ScrapeError(
+              'INVALID_REQUEST',
+              'Send a schema with crawlJobId: the job pages are extracted from their stored snapshots with it, and the extracted values are what gets cleaned up.',
+            );
+          }
+          const schema = parseExtractionSchema(rawSchema);
+          const job = jobStore.get(crawlJobId as string);
+          if (!job) {
+            throw new ScrapeError(
+              'JOB_NOT_FOUND',
+              'No job with that ID exists. Job IDs are returned when a crawl or batch is created, and finished jobs are kept for a limited time after they end.',
+              404,
+            );
+          }
+          const withSnapshots = job.pages.filter((page) => page.snapshotId);
+          if (withSnapshots.length === 0) {
+            throw new ScrapeError(
+              'NO_SNAPSHOTS',
+              'That job has no pages with stored snapshots, so there is nothing to extract from. Snapshots are stored when the snapshot archive is on (PAGEGLEAN_SNAPSHOTS).',
+            );
+          }
+          inputs = [];
+          for (const page of withSnapshots) {
+            const result = await extractService.extractFromSnapshot(page.snapshotId as string, schema);
+            inputs.push({ url: page.finalUrl, data: result.data });
+          }
+        }
+        const result = groupEntities(inputs);
+        logEvent('info', 'entities_grouped', {
+          requestId: requestIdOf(response),
+          sources: result.sourcesUsed,
+          fields: Object.keys(result.fields).length,
+        });
+        response.json(result);
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.all('/api/entities', (request: Request, response: Response) =>
+    methodNotAllowed(request, response, 'POST', 'Send a JSON body with extractions, or a crawlJobId and a schema.'),
+  );
+}

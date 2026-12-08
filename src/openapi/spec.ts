@@ -96,15 +96,81 @@ export const OPERATIONS: Operation[] = [
           url: urlField,
           snapshotId: { type: 'string' },
           schema: { description: 'The extraction schema: field names and types.' },
+          fields: {
+            type: 'array',
+            items: { type: 'string', maxLength: 300 },
+            maxItems: 50,
+            description:
+              'Plain-language field descriptions, as an alternative to schema: "the price", "whether it is in stock". A schema is built from them first, and the response records which route built it as schemaSource.',
+          },
           verifyVisually: { type: 'boolean' },
           format: { type: 'string', enum: ['citations'] },
           includeEmbeddings: { type: 'boolean' },
         },
-        ['schema'],
+        [],
+      ),
+      'Send exactly one of url and snapshotId, and either a schema or plain-language fields.',
+    ),
+    response: 'The extracted data, where each field came from, and the fields not found.',
+  },
+  {
+    method: 'post',
+    path: '/api/infer-schema',
+    summary: 'Infer an extraction schema from a page\u2019s structured data.',
+    scope: 'extract',
+    request: jsonBody(
+      objectSchema(
+        {
+          url: urlField,
+          snapshotId: { type: 'string' },
+        },
+        [],
       ),
       'Send exactly one of url and snapshotId.',
     ),
-    response: 'The extracted data, where each field came from, and the fields not found.',
+    response:
+      'The inferred schema and schemaSource: deterministic when it came from the page\u2019s JSON-LD, microdata and labelled fields, provider when a configured language model refined it.',
+  },
+  {
+    method: 'post',
+    path: '/api/ask',
+    summary: 'Answer a question from a finished crawl\u2019s pages or from stored snapshots, with citations.',
+    scope: 'scrape',
+    request: jsonBody(
+      objectSchema(
+        {
+          question: { type: 'string', minLength: 1, maxLength: 1000 },
+          crawlJobId: { type: 'string' },
+          snapshotIds: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 50 },
+        },
+        ['question'],
+      ),
+      'Send exactly one of crawlJobId and snapshotIds.',
+    ),
+    response:
+      'The answer and the passages it rests on, each with its source URL and snapshot ID. Without a configured language model the answer is the passages themselves and answerSource says extractive.',
+  },
+  {
+    method: 'post',
+    path: '/api/entities',
+    summary: 'Group extraction values that name the same entity under one canonical spelling.',
+    scope: 'extract',
+    request: jsonBody(
+      objectSchema(
+        {
+          extractions: {
+            type: 'array',
+            maxItems: 200,
+            items: objectSchema({ url: urlField, data: { type: 'object' } }, ['data']),
+          },
+          crawlJobId: { type: 'string' },
+          schema: { description: 'The extraction schema, required with crawlJobId.' },
+        },
+        [],
+      ),
+      'Send either extractions, or a crawlJobId with a schema: the job pages are extracted from their stored snapshots first.',
+    ),
+    response: 'One group per entity per field: the canonical spelling, its variants with counts, and the source URLs.',
   },
   {
     method: 'post',
