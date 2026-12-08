@@ -347,6 +347,103 @@ export const ACTIONS_HTML = `<!doctype html>
 </body>
 </html>`;
 
+// A page that embeds one audio file, for the embedded-media
+// transcription tests. The page text stands on its own, so a scrape
+// without the transcription option reads exactly like any other page.
+export const EMBED_HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Harbour Sounds</title>
+</head>
+<body>
+<main>
+  <article>
+    <h1>Harbour Sounds</h1>
+    <p>The harbour board records the sounds of the working harbour through the year: gulls over the fish market in the morning, the ferry bell at noon, and the winches on the north pier when the fleet comes in after dark. The recording below is the short test tone the board uses to check its microphones before each session, kept here so anyone can confirm their player works before the longer recordings are published.</p>
+    <p><audio controls src="/media.wav"></audio></p>
+    <p>Longer recordings follow in the spring, once the board has finished checking the winter sessions and written up the notes that go with them.</p>
+  </article>
+</main>
+</body>
+</html>`;
+
+// A page embedding four distinct audio files, for the cap test: the
+// transcription option may only take the first few, however many the
+// page embeds. The four addresses differ by query string and all
+// serve the same tiny WAV.
+export const EMBED_MANY_HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Four Tones</title>
+</head>
+<body>
+<main>
+  <article>
+    <h1>Four Tones</h1>
+    <p>Four short tones are embedded on this page, one for each microphone position on the pier. Each is the same test tone the harbour board uses, served under its own address so a reader can play them one at a time and compare what each position hears across the water.</p>
+    <p><audio controls src="/media.wav?position=1"></audio></p>
+    <p><audio controls src="/media.wav?position=2"></audio></p>
+    <p><audio controls src="/media.wav?position=3"></audio></p>
+    <p><audio controls src="/media.wav?position=4"></audio></p>
+  </article>
+</main>
+</body>
+</html>`;
+
+// A page whose one embedded file sits behind an address the guard
+// refuses outright: the address carries credentials, which the URL
+// policy rejects whether or not private addresses are allowed. The
+// transcription tests use it to prove embedded media goes through the
+// guard instead of being fetched directly.
+export function embedGuardHtml(base: string): string {
+  const guarded = base.replace('://', '://user:pass@');
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Guarded Tone</title>
+</head>
+<body>
+<main>
+  <article>
+    <h1>Guarded Tone</h1>
+    <p>This page embeds its test tone behind an address that carries credentials in the address itself. A careful reader never follows such an address, and the transcription path must refuse it the same way the page fetch does, leaving the page text to stand on its own.</p>
+    <p><audio controls src="${guarded}/media.wav"></audio></p>
+  </article>
+</main>
+</body>
+</html>`;
+}
+
+// A product page for the playground's page-pick tests. Unlike the
+// extraction fixture, this page has no JSON-LD and no microdata: the
+// price, the rating and the stock state exist only as visible
+// elements, so the only way an extraction can return the price is
+// through a selector someone picked on the page. The price element
+// carries an id, the rating a class, and the stock line neither, so
+// the picker has one of each selector shape to generate.
+export const PICK_PRODUCT_HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Trail Boots - Pick Fixture</title>
+</head>
+<body>
+<main>
+  <article>
+    <h1>Trail Boots</h1>
+    <p>These boots are built for the wet months, when the paths turn to mud and the stones stay slick until noon. The upper is one piece of leather, the sole is stitched rather than glued, and the lining dries overnight on a warm pipe, so a walker who is out again at dawn starts the day with dry feet.</p>
+    <p class="price-line">Price: <span id="price">129.95</span> pounds, post free to any address in the country.</p>
+    <p>Customer rating: <span class="rating">4.5</span> out of 5, from walkers who bought the boots last season.</p>
+    <p>Stock: <span>Plenty on the shelf</span> at the harbour shop, and more coming with the spring delivery.</p>
+    <p>The shop keeps a small bench by the door where walkers can sit to try the boots with their own socks, and the staff will wax a new pair before it leaves if there is time before the ferry.</p>
+  </article>
+</main>
+</body>
+</html>`;
+
 // A results page in the shape Bing serves: result blocks with the
 // b_algo class and heading links wrapped in /ck/a redirect URLs whose u
 // parameter carries the destination base64-encoded after an a1 marker.

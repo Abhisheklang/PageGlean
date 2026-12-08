@@ -53,6 +53,7 @@ let fixtures: FixtureServer;
 let stub: TranscribeStub;
 let plainApp: RunningApp;
 let transcribeApp: RunningApp;
+let cappedApp: RunningApp;
 let guardedApp: RunningApp;
 
 beforeAll(async () => {
@@ -73,6 +74,15 @@ beforeAll(async () => {
       transcription: { baseUrl: stub.baseUrl, apiKey: 'stub-key', model: 'stub-whisper' },
     }),
   );
+  cappedApp = await listenApp(
+    testConfig({
+      allowPrivateAddresses: true,
+      rateLimitMax: 100_000,
+      dataDir: mkdtempSync(path.join(tmpdir(), 'pageglean-media-capped-')),
+      transcription: { baseUrl: stub.baseUrl, apiKey: 'stub-key', model: 'stub-whisper' },
+      transcribeMaxEmbedded: 2,
+    }),
+  );
   guardedApp = await listenApp(
     testConfig({
       rateLimitMax: 100_000,
@@ -84,6 +94,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await plainApp.close();
   await transcribeApp.close();
+  await cappedApp.close();
   await guardedApp.close();
   await stub.close();
   await fixtures.close();
@@ -133,5 +144,90 @@ describe('scrape of a media URL', () => {
     });
     expect(result.status).toBe(400);
     expect(result.json.error.code).toBe('BLOCKED_ADDRESS');
+  });
+});
+
+describe('scrape with the transcribeMedia option', () => {
+  it('leaves embedded media alone when the option is not given', async () => {
+    const before = stub.requests.length;
+    const result = await postJson(transcribeApp.baseUrl, '/api/scrape', {
+      url: `${fixtures.baseUrl}/embed`,
+    });
+    expect(result.status).toBe(200);
+    expect(result.json.markdown).toContain('Harbour Sounds');
+    expect(result.json.markdown).not.toContain('Transcript of embedded');
+    expect(stub.requests.length).toBe(before);
+  });
+
+  it('returns the page as normal with a settings warning when unconfigured', async () => {
+    const result = await postJson(plainApp.baseUrl, '/api/scrape', {
+      url: `${fixtures.baseUrl}/embed`,
+      transcribeMedia: true,
+    });
+    expect(result.status).toBe(200);
+    expect(result.json.markdown).toContain('Harbour Sounds');
+    expect(result.json.markdown).not.toContain('Transcript of embedded');
+    const warnings = (result.json.warnings as string[]).join(' ');
+    expect(warnings).toContain('PAGEGLEAN_TRANSCRIBE_BASE_URL');
+    expect(warnings).toContain('PAGEGLEAN_TRANSCRIBE_API_KEY');
+    expect(warnings).toContain('PAGEGLEAN_TRANSCRIBE_MODEL');
+  });
+
+  it('appends the transcript under a heading naming the media address', async () => {
+    const before = stub.requests.length;
+    const result = await postJson(transcribeApp.baseUrl, '/api/scrape', {
+      url: `${fixtures.baseUrl}/embed`,
+      transcribeMedia: true,
+    });
+    expect(result.status).toBe(200);
+    expect(result.json.markdown).toContain('Harbour Sounds');
+    expect(result.json.markdown).toContain(
+      `## Transcript of embedded audio: ${fixtures.baseUrl}/media.wav`,
+    );
+    expect(result.json.markdown).toContain('The stub transcript of the tone.');
+    const warnings = (result.json.warnings as string[]).join(' ');
+    expect(warnings).toContain('stub-whisper');
+    expect(warnings).toContain(`${fixtures.baseUrl}/media.wav`);
+    // Exactly one provider call, for the one embedded file.
+    expect(stub.requests.length).toBe(before + 1);
+    // The stored snapshot carries the same markdown the caller got.
+    const snapshot = (await fetch(
+      `${transcribeApp.baseUrl}/api/snapshots/${result.json.snapshotId}`,
+    ).then((response) => response.json())) as { markdown: string };
+    expect(snapshot.markdown).toContain('The stub transcript of the tone.');
+  });
+
+  it('transcribes at most the configured cap of embedded files', async () => {
+    const before = stub.requests.length;
+    const result = await postJson(cappedApp.baseUrl, '/api/scrape', {
+      url: `${fixtures.baseUrl}/embed-many`,
+      transcribeMedia: true,
+    });
+    expect(result.status).toBe(200);
+    const sections = result.json.markdown.match(/## Transcript of embedded audio:/g) ?? [];
+    expect(sections).toHaveLength(2);
+    expect(result.json.markdown).toContain('media.wav?position=1');
+    expect(result.json.markdown).toContain('media.wav?position=2');
+    expect(result.json.markdown).not.toContain('media.wav?position=3');
+    const warnings = (result.json.warnings as string[]).join(' ');
+    expect(warnings).toContain('only the first 2 were transcribed');
+    expect(stub.requests.length).toBe(before + 2);
+  });
+
+  it('sends embedded media through the guard, not around it', async () => {
+    const before = stub.requests.length;
+    const result = await postJson(transcribeApp.baseUrl, '/api/scrape', {
+      url: `${fixtures.baseUrl}/embed-guarded`,
+      transcribeMedia: true,
+    });
+    expect(result.status).toBe(200);
+    expect(result.json.markdown).toContain('Guarded Tone');
+    expect(result.json.markdown).not.toContain('Transcript of embedded');
+    const warnings = (result.json.warnings as string[]).join(' ');
+    expect(warnings).toContain('was not transcribed');
+    expect(warnings).toContain('user:pass@');
+    // The guarded address was refused before any fetch, so the
+    // provider never saw a file for it.
+    expect(stub.requests.length).toBe(before);
   });
 });

@@ -102,6 +102,8 @@ export interface ScrapeOptions {
   privacyMode?: boolean;
   format?: 'citations';
   includeEmbeddings?: boolean;
+  transcribeMedia?: boolean;
+  includeHtml?: boolean;
 }
 
 export interface QualityReport {
@@ -151,6 +153,8 @@ export interface ScrapeResult {
   networkLog?: NetworkLogEntry[];
   sources?: CitationSource[];
   embeddings?: EmbeddingsBlock;
+  html?: string;
+  htmlTruncated?: boolean;
 }
 
 // --- Extract --------------------------------------------------------------

@@ -10,12 +10,14 @@ import {
 import { estimateTokens } from '../clean/tokens.js';
 import { ScrapeError } from '../guard/errors.js';
 import {
+  EMBEDDED_TRANSCRIBE_NOT_CONFIGURED_MESSAGE,
   TRANSCRIBE_NOT_CONFIGURED_MESSAGE,
   TranscriptionError,
   transcribeMedia,
   transcriptionConfigured,
 } from '../llm/transcribe.js';
 import { fetchGuardedBytes, type FetchedBytes, type FetchTrace } from '../net/httpClient.js';
+import { collectEmbeddedMedia, type EmbeddedMedia } from './embeddedMedia.js';
 import { HostLimiter } from '../net/hostLimiter.js';
 import { RobotsCache } from '../net/robots.js';
 import type { ActionResult, BrowserAction } from '../render/actions.js';
@@ -59,6 +61,15 @@ export interface ScrapeOptions {
   // Also embed the markdown with the configured embeddings endpoint.
   // Unconfigured, the result carries a warning instead of vectors.
   includeEmbeddings?: boolean;
+  // Transcribe the audio and video files the page embeds, up to the
+  // configured cap, and append each transcript to the markdown beside
+  // a heading naming the media address. Unconfigured, the page is
+  // returned as normal with a warning naming the missing settings.
+  transcribeMedia?: boolean;
+  // Include the page's raw HTML in the result, cut at a fixed length
+  // with a flag saying so when it was cut. The playground asks for
+  // this to show the raw page beside the cleaned markdown.
+  includeHtml?: boolean;
 }
 
 export interface ScrapeResult {
@@ -96,12 +107,22 @@ export interface ScrapeResult {
   // Set when embeddings were asked for and the configured endpoint
   // returned them: the model name and one vector per markdown chunk.
   embeddings?: EmbeddingsBlock;
+  // Set when raw HTML was asked for: the page's HTML as fetched or
+  // rendered, cut at the documented length, with htmlTruncated set
+  // when the cut removed anything.
+  html?: string;
+  htmlTruncated?: boolean;
 }
 
 // The largest screenshot a scrape returns. A bigger capture is left out
 // with a warning rather than inflating every response that asked for
 // one.
 const MAX_SCREENSHOT_BYTES = 2 * 1024 * 1024;
+
+// The most raw HTML a scrape returns when HTML is asked for. A longer
+// page is cut at this length and the result says so, rather than the
+// response growing without bound to mirror whatever was fetched.
+const MAX_RETURNED_HTML_CHARS = 1_000_000;
 
 // Media detection for the transcription path: a response is media when
 // its content type says audio or video, or when the address it finally
@@ -313,6 +334,64 @@ export class ScrapeService {
     return { result, html: '', linkAnchors: new Map() };
   }
 
+  // Transcribes the media a page embeds, for the transcribeMedia
+  // scrape option. Each file goes through the robots rules and the
+  // same guarded fetch as a page, under the same size cap, and is
+  // sent to the configured transcription provider; the transcript
+  // comes back as a markdown section headed by the media address, so
+  // a reader can always tell which words came from which file. The
+  // count is capped by PAGEGLEAN_TRANSCRIBE_MAX_EMBEDDED. A file that
+  // cannot be fetched or transcribed becomes a warning naming it; the
+  // page itself is never failed by its embedded media. With no
+  // provider configured the section is empty and the warning names
+  // the missing settings, and the page returns as normal.
+  private async transcribeEmbedded(
+    media: EmbeddedMedia[],
+    warnings: string[],
+  ): Promise<string> {
+    if (!transcriptionConfigured(this.config)) {
+      warnings.push(EMBEDDED_TRANSCRIBE_NOT_CONFIGURED_MESSAGE);
+      return '';
+    }
+    const chosen = media.slice(0, this.config.transcribeMaxEmbedded);
+    if (media.length > chosen.length) {
+      warnings.push(
+        `The page embeds ${media.length} audio or video files, and only the first ${chosen.length} were transcribed. The cap is set by PAGEGLEAN_TRANSCRIBE_MAX_EMBEDDED.`,
+      );
+    }
+    const sections: string[] = [];
+    for (const item of chosen) {
+      try {
+        await this.robots.assertAllowed(new URL(item.url));
+        const fetched = await fetchGuardedBytes(item.url, this.config, process.env);
+        if (fetched.status < 200 || fetched.status >= 300) {
+          throw new Error(`the server answered status ${fetched.status}`);
+        }
+        const transcript = await transcribeMedia(
+          this.config,
+          fetched.bytes,
+          mediaFilename(item.url),
+          fetched.contentType || (item.kind === 'audio' ? 'audio/wav' : 'video/mp4'),
+        );
+        sections.push(
+          `## Transcript of embedded ${item.kind}: ${item.url}\n\n${transcript.text.trim()}`,
+        );
+        warnings.push(
+          `The embedded ${item.kind} file at ${item.url} was sent to the transcription provider configured on this server (model ${transcript.model}); its transcript is appended to the markdown under a heading naming that address.`,
+        );
+      } catch (error) {
+        const detail =
+          error instanceof ScrapeError || error instanceof TranscriptionError
+            ? error.message
+            : error instanceof Error
+              ? error.message
+              : 'the fetch or the transcription call failed';
+        warnings.push(`The embedded ${item.kind} file at ${item.url} was not transcribed: ${detail}`);
+      }
+    }
+    return sections.length > 0 ? `\n\n${sections.join('\n\n')}` : '';
+  }
+
   // The scrape itself, with the raw HTML and the link anchor texts kept
   // alongside the public result. Extraction and the crawler build on
   // this; the API serves only the result.
@@ -473,6 +552,18 @@ export class ScrapeService {
     const content: ExtractedContent = extracted;
     const rawTokens = estimateTokens(rawHtml);
 
+    // Embedded media transcription, when asked for: the transcripts
+    // join the markdown before it is archived or counted, so the
+    // stored snapshot and the token receipt describe the same text
+    // the caller receives.
+    let pageMarkdown = content.markdown;
+    if (options.transcribeMedia === true) {
+      const embedded = collectEmbeddedMedia(rawHtml, finalUrl);
+      if (embedded.length > 0) {
+        pageMarkdown += await this.transcribeEmbedded(embedded, warnings);
+      }
+    }
+
     const quality = {
       score: qualityScore(content.textLength, content.linkDensity),
       textLength: content.textLength,
@@ -494,7 +585,7 @@ export class ScrapeService {
           engine,
           qualityScore: quality.score,
           html: rawHtml,
-          markdown: content.markdown,
+          markdown: pageMarkdown,
         });
         if (saved) {
           snapshotId = saved.id;
@@ -509,7 +600,7 @@ export class ScrapeService {
       }
     }
 
-    let markdown = content.markdown;
+    let markdown = pageMarkdown;
     let sources: CitationSource[] | undefined;
     if (options.format === 'citations') {
       markdown = markdown
@@ -574,6 +665,12 @@ export class ScrapeService {
       ...(options.privacyMode ? { networkLog } : {}),
       ...(sources ? { sources } : {}),
       ...(embeddings ? { embeddings } : {}),
+      ...(options.includeHtml
+        ? {
+            html: rawHtml.slice(0, MAX_RETURNED_HTML_CHARS),
+            ...(rawHtml.length > MAX_RETURNED_HTML_CHARS ? { htmlTruncated: true } : {}),
+          }
+        : {}),
     };
 
     return { result, html: rawHtml, linkAnchors: collectLinkAnchors(rawHtml, finalUrl) };

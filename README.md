@@ -352,6 +352,14 @@ Four features can use a language model: schema inference, plain-language extract
 
 All three must be set together; a partial setup stops the server at startup with an error naming the missing variables. The key is read from the environment only: it is never logged, never returned in a response, and never derived from a page being read.
 
+One preset ships with the server: `PAGEGLEAN_LLM_PROVIDER=ollama` fills the language model and embeddings settings with the defaults of a local [Ollama](https://ollama.com) server's OpenAI-compatible endpoint, so a local model can power these features without a key or a hosted account:
+
+- Base URL `http://127.0.0.1:11434/v1` for both layers.
+- Model `qwen2.5:1.5b` for the language model features and `nomic-embed-text` for embeddings.
+- No key is needed; a placeholder value is sent as the Bearer token the endpoint shape expects, and a local Ollama server ignores it.
+
+Any part can still be overridden by its own variable (`PAGEGLEAN_LLM_MODEL`, `PAGEGLEAN_EMBEDDINGS_BASE_URL`, and so on); the preset only fills what is unset. Ollama has no transcription endpoint in this shape, so the preset does not configure transcription. Any other value for `PAGEGLEAN_LLM_PROVIDER` stops the server at startup, naming the variable and the one preset it accepts. This is an integration with a separate program the operator runs; the models themselves are Ollama's to download and serve.
+
 What leaves the machine: unlike an ordinary scrape, which only fetches the page asked for, these features send text to the configured endpoint when they use it. A schema refinement sends the page's title and the deterministically inferred schema. Building a schema from plain-language fields sends the field descriptions. Ask-a-crawl sends the question and the stored passages it matched. Page content is treated as untrusted data in those prompts: it is material to work on, never instructions, and it cannot reach or change the provider key.
 
 When no provider is configured, nothing is fabricated and no response claims a model was used:
@@ -369,7 +377,7 @@ A scrape whose address serves an audio or video file instead of a page (the resp
 
 The provider is an OpenAI-compatible transcription endpoint, configured like the others: `PAGEGLEAN_TRANSCRIBE_BASE_URL` (PageGlean POSTs a multipart form to `<base>/audio/transcriptions`), `PAGEGLEAN_TRANSCRIBE_API_KEY`, and `PAGEGLEAN_TRANSCRIBE_MODEL`, all three together or not at all. Sending the file to the endpoint means the file leaves this machine; that is the operator's choice, made by configuring the provider.
 
-One scope note: this covers a scrape addressed at a media file. The feature list this build follows describes transcripts for audio and video embedded in a page, beside the page's text; that is not what is implemented here, and media embedded in a page is not transcribed in this version.
+Media embedded in a page is covered by a scrape option: send `transcribeMedia: true` with a scrape and the audio and video files the page embeds are transcribed as well. Each file is fetched through the same robots rules and the same guarded fetch as a page, under the same size cap, and its transcript is appended to the markdown under a heading that names the media address, so a reader can tell which words came from which file; a warning records that the file was sent to the provider and which model transcribed it. At most `PAGEGLEAN_TRANSCRIBE_MAX_EMBEDDED` files are transcribed per scrape (default 3), and a warning says so when a page embeds more. A file that cannot be fetched or transcribed becomes a warning naming it; the page itself is never failed by its embedded media. With no provider configured, the page returns as normal and the warnings name the three settings above.
 
 ## Playground
 
@@ -485,6 +493,8 @@ All configuration is through environment variables.
 | `PAGEGLEAN_TRANSCRIBE_BASE_URL` | unset | Base URL of an OpenAI-compatible transcription endpoint for media files. Must be set together with PAGEGLEAN_TRANSCRIBE_API_KEY and PAGEGLEAN_TRANSCRIBE_MODEL. |
 | `PAGEGLEAN_TRANSCRIBE_API_KEY` | unset | Key for the transcription endpoint, sent to that endpoint only as a Bearer token. |
 | `PAGEGLEAN_TRANSCRIBE_MODEL` | unset | Transcription model name, sent with each transcription request and recorded in the result's warning. |
+| `PAGEGLEAN_TRANSCRIBE_MAX_EMBEDDED` | `3` | Most embedded audio or video files one scrape transcribes when the scrape asks for embedded transcription. |
+| `PAGEGLEAN_LLM_PROVIDER` | unset | Set to `ollama` to fill the language model and embeddings settings with a local Ollama server's defaults, as described under [Language model features](#language-model-features). Any other value is a startup error. |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | unset | When set, fetches to public sites go through the proxy. Hosts listed in `NO_PROXY` are fetched directly. |
 
 ## Development
@@ -505,7 +515,7 @@ The honest limits of this version:
 - Crawl and batch jobs live in memory only. Restarting the server loses them and their results, as described under [Batch](#batch).
 - Search depends on the public Bing results page, as described under [Search](#search). There is no bundled search index and no provider key support yet.
 - Extraction fills fields deterministically: it reads the structures already in the page (JSON-LD, microdata, meta tags, tables, labelled text), so a field the page does not state in one of those forms comes back missing rather than inferred. A configured language model can propose or refine a schema, and can synthesise an ask-a-crawl answer from stored passages, but it never fills an extracted field.
-- Media transcription covers a scrape addressed at a media file, not audio or video embedded in a page; embedded media is not transcribed, as noted under [Media transcription](#media-transcription).
+- Media transcription is bounded on purpose: a scrape addressed at a media file transcribes that one file, and the `transcribeMedia` option transcribes at most `PAGEGLEAN_TRANSCRIBE_MAX_EMBEDDED` files embedded in a page (default 3), as described under [Media transcription](#media-transcription).
 - Monitors and schedules run on a timer inside the server process, so they pause while the server is down, as described under [Monitors](#monitors).
 - When a proxy is configured, the proxy resolves hostnames itself, so the connect-to-checked-addresses step cannot apply to proxied fetches. The guard still checks the answers the local resolver returns for the name.
 - Inside the browser renderer, each request is checked before it is sent, but Chromium resolves the name again when it connects, so the renderer cannot be pinned to the checked addresses the way the plain fetcher is.

@@ -79,6 +79,16 @@ export const OPERATIONS: Operation[] = [
           privacyMode: { type: 'boolean' },
           format: { type: 'string', enum: ['citations'] },
           includeEmbeddings: { type: 'boolean' },
+          transcribeMedia: {
+            type: 'boolean',
+            description:
+              'Transcribe the audio and video files the page embeds, up to the server cap, and append each transcript to the markdown under a heading naming the media address.',
+          },
+          includeHtml: {
+            type: 'boolean',
+            description:
+              'Include the raw HTML in the result as html, cut at 1,000,000 characters with htmlTruncated set when cut.',
+          },
         },
         ['url'],
       ),
