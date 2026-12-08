@@ -731,3 +731,15 @@ export function coerceForSpec(values: string[], spec: FieldSpec): unknown {
   if (spec.type === 'array') return coerce(values, spec);
   return coerce(values[0] ?? '', spec);
 }
+
+// Whether a string parses as a CSS selector at all. Recipe saving
+// checks this so a broken selector is refused at save time instead of
+// failing quietly on every later extraction.
+export function isValidSelector(selector: string): boolean {
+  try {
+    cheerio.load('<html><body></body></html>')(selector);
+    return true;
+  } catch {
+    return false;
+  }
+}
