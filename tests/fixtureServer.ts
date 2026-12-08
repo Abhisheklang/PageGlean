@@ -1,7 +1,13 @@
 import { createServer, type Server } from 'node:http';
 import {
+  ACTIONS_HTML,
   ARTICLE_HTML,
+  GOAL_GARDENS_HTML,
+  GOAL_HOME_HTML,
+  GOAL_OFFICE_HTML,
   JS_HTML,
+  PRODUCT_HTML,
+  PRODUCT_HTML_V2,
   ROBOTS_TXT,
   SITE_A_HTML,
   SITE_B_HTML,
@@ -9,6 +15,8 @@ import {
   SITE_DEEP_HTML,
   SITE_DEEPER_HTML,
   TABLE_HTML,
+  WATCHED_HTML,
+  WATCHED_HTML_V2,
   bingResultsHtml,
   siteHomeHtml,
   sitemapXml,
@@ -18,6 +26,11 @@ export interface FixtureServer {
   baseUrl: string;
   close: () => Promise<void>;
   stats: { slowHits: number; slowMaxConcurrent: number };
+  // The product and watched pages each exist in two versions. Tests
+  // flip the version mid-run to simulate a site changing under a saved
+  // recipe or a running monitor.
+  setProductVersion: (version: 1 | 2) => void;
+  setWatchedVersion: (version: 1 | 2) => void;
 }
 
 export interface FixtureOptions {
@@ -41,6 +54,8 @@ export function startFixtureServer(options: FixtureOptions = {}): Promise<Fixtur
   const stats = { slowHits: 0, slowMaxConcurrent: 0 };
   const externalBaseUrl = options.externalBaseUrl ?? 'https://example.com';
   let slowCurrent = 0;
+  let productVersion: 1 | 2 = 1;
+  let watchedVersion: 1 | 2 = 1;
   const server: Server = createServer((request, response) => {
     const parsed = new URL(request.url ?? '/', 'http://fixture.local');
     const path = parsed.pathname;
@@ -120,6 +135,45 @@ export function startFixtureServer(options: FixtureOptions = {}): Promise<Fixtur
       response.end(JS_HTML);
       return;
     }
+    if (path === '/product') {
+      response.writeHead(200, { 'content-type': 'text/html' });
+      response.end(productVersion === 1 ? PRODUCT_HTML : PRODUCT_HTML_V2);
+      return;
+    }
+    if (path === '/watched') {
+      response.writeHead(200, { 'content-type': 'text/html' });
+      response.end(watchedVersion === 1 ? WATCHED_HTML : WATCHED_HTML_V2);
+      return;
+    }
+    if (path === '/goal/' || path === '/goal') {
+      response.writeHead(200, { 'content-type': 'text/html' });
+      response.end(GOAL_HOME_HTML);
+      return;
+    }
+    if (path === '/goal/gardens') {
+      response.writeHead(200, { 'content-type': 'text/html' });
+      response.end(GOAL_GARDENS_HTML);
+      return;
+    }
+    if (path === '/goal/office') {
+      response.writeHead(200, { 'content-type': 'text/html' });
+      response.end(GOAL_OFFICE_HTML);
+      return;
+    }
+    if (path === '/actions') {
+      response.writeHead(200, { 'content-type': 'text/html' });
+      response.end(ACTIONS_HTML);
+      return;
+    }
+    if (path === '/pixel') {
+      // A one-pixel GIF, so the actions page has a subresource the
+      // browser really loads.
+      response.writeHead(200, { 'content-type': 'image/gif' });
+      response.end(
+        Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64'),
+      );
+      return;
+    }
     if (path === '/redirect') {
       response.writeHead(302, { location: '/article' });
       response.end();
@@ -138,6 +192,12 @@ export function startFixtureServer(options: FixtureOptions = {}): Promise<Fixtur
       resolve({
         baseUrl: `http://127.0.0.1:${address.port}`,
         stats,
+        setProductVersion: (version) => {
+          productVersion = version;
+        },
+        setWatchedVersion: (version) => {
+          watchedVersion = version;
+        },
         close: () =>
           new Promise<void>((done) => {
             server.close(() => done());

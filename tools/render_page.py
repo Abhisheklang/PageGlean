@@ -1,11 +1,22 @@
 #!/usr/bin/env python3
 """Render one page in headless Chromium and print the result as JSON.
 
-Usage: render_page.py <url> <timeout_ms> <user_agent>
+Usage: render_page.py <url> <timeout_ms> <user_agent> [options_json]
+
+The optional options argument is one JSON object:
+  {"actions": [...], "screenshot": bool, "visibleText": bool,
+   "collectRequests": bool}
+Actions are a bounded list the caller chose from a fixed set (wait,
+scroll, click by selector, type into a selector); each runs in order
+before the page is read, and each one's outcome is reported. No
+caller-supplied script is ever run. Downloads are refused at the
+context level, so an action or a page cannot pull a file down.
 
 Prints exactly one JSON object on stdout:
-  {"status": int, "finalUrl": str, "html": str}
-or, on failure:
+  {"status": int, "finalUrl": str, "html": str, ...}
+with "screenshot" (base64 PNG of the visible viewport), "visibleText"
+and "requests" added when the options asked for them, and
+"actionResults" when actions ran. On failure:
   {"error": str}
 
 The Node side of PageGlean checks the URL against its address guard before
@@ -179,6 +190,73 @@ def guard_route(route) -> None:
         route.continue_()
 
 
+MAX_RECORDED_REQUESTS = 500
+
+
+def make_route_handler(record):
+    """A route handler that enforces the address policy (unless the
+    operator switched it off) and, when a record list is given, notes
+    every request the browser makes with the decision it received."""
+
+    def handler(route) -> None:
+        request = route.request
+        blocked = False if ALLOW_PRIVATE else request_blocked(request.url)
+        if record is not None and len(record) < MAX_RECORDED_REQUESTS:
+            record.append(
+                {
+                    "url": request.url,
+                    "resourceType": request.resource_type,
+                    "decision": "blocked" if blocked else "allowed",
+                }
+            )
+        if blocked:
+            route.abort("blockedbyclient")
+        else:
+            route.continue_()
+
+    return handler
+
+
+def run_actions(page, actions):
+    """Runs the caller's bounded action list in order. Every action is
+    attempted even when an earlier one failed, and every outcome is
+    reported, so a scrape never silently skips a step it was asked to
+    perform."""
+    results = []
+    for action in actions:
+        kind = action.get("type")
+        try:
+            if kind == "wait":
+                page.wait_for_timeout(max(0, min(int(action.get("ms", 0)), 10000)))
+            elif kind == "scroll":
+                amount = max(-10000, min(int(action.get("amount", 600)), 10000))
+                page.mouse.wheel(0, amount)
+                page.wait_for_timeout(250)
+            elif kind == "click":
+                page.click(str(action.get("selector", "")), timeout=5000)
+            elif kind == "type":
+                page.fill(
+                    str(action.get("selector", "")),
+                    str(action.get("text", "")),
+                    timeout=5000,
+                )
+            else:
+                results.append(
+                    {"type": str(kind), "ok": False, "error": "unknown action type"}
+                )
+                continue
+            results.append({"type": kind, "ok": True})
+        except Exception as exc:  # one failed action does not end the list
+            results.append(
+                {
+                    "type": str(kind),
+                    "ok": False,
+                    "error": f"{type(exc).__name__}: {exc}"[:200],
+                }
+            )
+    return results
+
+
 def proxy_from_env(url: str):
     """Build a Playwright proxy setting from the environment, if one is set.
 
@@ -211,13 +289,24 @@ def proxy_from_env(url: str):
 
 
 def main() -> int:
-    if len(sys.argv) != 4:
-        print(json.dumps({"error": "usage: render_page.py <url> <timeout_ms> <user_agent>"}))
+    if len(sys.argv) not in (4, 5):
+        print(json.dumps({"error": "usage: render_page.py <url> <timeout_ms> <user_agent> [options_json]"}))
         return 1
 
     url = sys.argv[1]
     timeout_ms = int(sys.argv[2])
     user_agent = sys.argv[3]
+    options = {}
+    if len(sys.argv) == 5:
+        try:
+            options = json.loads(sys.argv[4])
+        except ValueError:
+            print(json.dumps({"error": "the options argument was not valid JSON"}))
+            return 1
+    actions = options.get("actions") or []
+    want_screenshot = options.get("screenshot") is True
+    want_visible_text = want_screenshot or options.get("visibleText") is True
+    collect_requests = options.get("collectRequests") is True
 
     try:
         from playwright.sync_api import sync_playwright
@@ -237,17 +326,38 @@ def main() -> int:
                 args=["--dns-over-https-mode=off"],
             )
             try:
-                context = browser.new_context(user_agent=user_agent)
-                if not ALLOW_PRIVATE:
-                    context.route("**/*", guard_route)
+                context = browser.new_context(user_agent=user_agent, accept_downloads=False)
+                recorded = [] if collect_requests else None
+                if not ALLOW_PRIVATE or collect_requests:
+                    context.route("**/*", make_route_handler(recorded))
                 page = context.new_page()
                 response = page.goto(url, wait_until="networkidle", timeout=timeout_ms)
-                html = page.content()
                 result = {
                     "status": response.status if response is not None else 0,
                     "finalUrl": page.url,
-                    "html": html,
                 }
+                if actions:
+                    result["actionResults"] = run_actions(page, actions)
+                    # Actions can set off fresh loads; give the page a
+                    # moment to settle before it is read.
+                    try:
+                        page.wait_for_load_state("networkidle", timeout=5000)
+                    except Exception:
+                        pass
+                result["html"] = page.content()
+                if want_screenshot:
+                    import base64
+
+                    result["screenshot"] = base64.b64encode(
+                        page.screenshot(type="png")
+                    ).decode("ascii")
+                if want_visible_text:
+                    try:
+                        result["visibleText"] = page.inner_text("body")
+                    except Exception:
+                        result["visibleText"] = ""
+                if recorded is not None:
+                    result["requests"] = recorded
             finally:
                 browser.close()
     except Exception as exc:  # one JSON line either way; the caller decides

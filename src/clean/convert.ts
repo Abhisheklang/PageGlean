@@ -113,6 +113,31 @@ function collectLinks($: cheerio.CheerioAPI, baseUrl: string): string[] {
   return [...seen].slice(0, 500);
 }
 
+// The anchor text of each link on the page, keyed by absolute URL,
+// first occurrence winning. The crawler uses these to judge how
+// relevant a discovered link looks for a caller's goal before the
+// linked page itself is fetched.
+export function collectLinkAnchors(html: string, baseUrl: string): Map<string, string> {
+  const $ = cheerio.load(html);
+  const anchors = new Map<string, string>();
+  $('a[href]').each((_, element) => {
+    const href = $(element).attr('href');
+    if (!href) return;
+    try {
+      const resolved = new URL(href, baseUrl);
+      if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return;
+      resolved.hash = '';
+      const key = resolved.toString();
+      if (!anchors.has(key)) {
+        anchors.set(key, collapseWhitespace($(element).text()));
+      }
+    } catch {
+      // A malformed href is skipped, as in collectLinks.
+    }
+  });
+  return anchors;
+}
+
 function pickContentRoot($: cheerio.CheerioAPI): cheerio.Cheerio<any> {
   const main = $('main').first();
   if (main.length > 0 && collapseWhitespace(main.text()).length >= 200) return main;

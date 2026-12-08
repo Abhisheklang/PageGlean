@@ -7,9 +7,15 @@ import type { AppConfig } from './config.js';
 import { ScrapeError } from './guard/errors.js';
 import { JobRunner, JobStore } from './jobs/store.js';
 import { MapService } from './map/siteMap.js';
+import { ExtractService } from './extract/service.js';
+import { RecipeStore } from './extract/recipes.js';
+import { MonitorService } from './monitors/service.js';
+import { MonitorStore } from './monitors/store.js';
 import { registerDiscoveryRoutes } from './routes/discovery.js';
+import { registerExtractRoutes } from './routes/extract.js';
 import { registerFileRoutes } from './routes/files.js';
 import { registerJobRoutes } from './routes/jobs.js';
+import { registerMonitorRoutes } from './routes/monitors.js';
 import {
   describeIssues,
   methodNotAllowed,
@@ -17,6 +23,7 @@ import {
   requestIdOf,
   sourceKey,
 } from './routes/shared.js';
+import { browserActionsSchema } from './render/actions.js';
 import { ScrapeService } from './scrape/service.js';
 import { SearchService } from './search/search.js';
 import { securityHeaders } from './security/headers.js';
@@ -33,6 +40,10 @@ const scrapeRequest = z
       .string({ required_error: 'Send a JSON body with a url field.' })
       .min(1, 'The url field is empty. Send a full web address.')
       .max(4096, 'The url is longer than 4096 characters. Send a shorter address.'),
+    actions: browserActionsSchema.optional(),
+    includeScreenshot: z.boolean().optional(),
+    privacyMode: z.boolean().optional(),
+    format: z.enum(['citations']).optional(),
   })
   .strict();
 
@@ -46,7 +57,15 @@ interface BodyParserError extends Error {
 // bodies carry lists and patterns, so they get 256 KB. The parse
 // endpoint takes raw file bytes instead and is skipped here; its own
 // byte cap is applied on the route.
-const LARGE_JSON_PATHS = ['/api/crawl', '/api/batch', '/api/map', '/api/search'];
+const LARGE_JSON_PATHS = [
+  '/api/crawl',
+  '/api/batch',
+  '/api/map',
+  '/api/search',
+  '/api/extract',
+  '/api/compare',
+  '/api/recipes',
+];
 
 export function createApp(config: AppConfig): express.Express {
   const app = express();
@@ -54,10 +73,22 @@ export function createApp(config: AppConfig): express.Express {
     ? new SnapshotStore(path.resolve(config.dataDir, 'snapshots'), config.snapshotMaxBytes)
     : null;
   const service = new ScrapeService(config, snapshots ?? undefined);
+  const recipeStore = new RecipeStore(path.resolve(config.dataDir));
+  const extractService = new ExtractService(config, service, snapshots, recipeStore);
+  const monitorStore = new MonitorStore(path.resolve(config.dataDir));
   const mapService = new MapService(config);
   const searchService = new SearchService(config, service);
   const jobStore = new JobStore(config.jobTtlMs, config.maxStoredJobs);
   const jobRunner = new JobRunner(config.maxConcurrentJobs, 20);
+  const monitorService = new MonitorService({
+    config,
+    scrapeService: service,
+    snapshots,
+    store: monitorStore,
+    jobStore,
+    jobRunner,
+  });
+  monitorService.start();
   const rateLimiter = new RateLimiter(config.rateLimitMax, config.rateLimitWindowMs);
   const gate = new ConcurrencyGate(config.maxConcurrentScrapes);
 
@@ -146,7 +177,8 @@ export function createApp(config: AppConfig): express.Express {
         logEvent('warn', 'validation_failed', { requestId, path: request.path });
         throw new ScrapeError('INVALID_REQUEST', describeIssues(parsed.error));
       }
-      const result = await service.scrape(parsed.data.url);
+      const { url, ...options } = parsed.data;
+      const result = await service.scrape(url, options);
       response.json(result);
     } catch (error) {
       next(error);
@@ -177,13 +209,26 @@ export function createApp(config: AppConfig): express.Express {
     limiter: rateLimiter,
     gate,
   });
+  registerExtractRoutes(app, {
+    extractService,
+    recipes: recipeStore,
+    snapshots,
+    limiter: rateLimiter,
+    gate,
+  });
+  registerMonitorRoutes(app, {
+    monitorService,
+    store: monitorStore,
+    snapshotsEnabled: snapshots !== null,
+    limiter: rateLimiter,
+  });
 
   app.use((_request: Request, response: Response) => {
     response.status(404).json({
       error: {
         code: 'NOT_FOUND',
         message:
-          'That route does not exist. The API endpoints are POST /api/scrape, POST /api/crawl, POST /api/map, POST /api/batch, POST /api/search, POST /api/parse, and GET /api/snapshots.',
+          'That route does not exist. The API endpoints are POST /api/scrape, POST /api/extract, POST /api/compare, POST /api/crawl, POST /api/map, POST /api/batch, POST /api/search, POST /api/parse, the recipe endpoints under /api/recipes, the monitor and schedule endpoints under /api/monitors and /api/schedules, and GET /api/snapshots.',
         requestId: requestIdOf(response),
       },
     });

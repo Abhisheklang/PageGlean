@@ -3,7 +3,7 @@ import robotsParser from 'robots-parser';
 type Robot = ReturnType<typeof robotsParser>;
 import type { AppConfig } from '../config.js';
 import { ScrapeError } from '../guard/errors.js';
-import { fetchGuarded } from './httpClient.js';
+import { fetchGuarded, type FetchTrace } from './httpClient.js';
 
 interface CacheEntry {
   robot: Robot;
@@ -18,10 +18,10 @@ export class RobotsCache {
 
   constructor(private readonly config: AppConfig) {}
 
-  private async load(origin: string): Promise<Robot> {
+  private async load(origin: string, trace?: FetchTrace): Promise<Robot> {
     const robotsUrl = `${origin}/robots.txt`;
     try {
-      const page = await fetchGuarded(robotsUrl, this.config);
+      const page = await fetchGuarded(robotsUrl, this.config, process.env, trace);
       const robot = robotsParser(robotsUrl, page.body);
       this.entries.set(origin, { robot, expiresAt: Date.now() + SUCCESS_TTL_MS });
       return robot;
@@ -37,19 +37,22 @@ export class RobotsCache {
 
   // Answers whether this user agent may fetch the URL, without throwing.
   // The map and crawl code use it to filter URL lists, where a disallowed
-  // entry is skipped rather than treated as an error.
-  async isAllowed(url: URL): Promise<boolean> {
+  // entry is skipped rather than treated as an error. The optional trace
+  // is passed to the robots.txt fetch when one happens; a cached rule
+  // set means no fetch, and the trace stays silent, which privacy mode
+  // reports as it is: no network contact for robots this time.
+  async isAllowed(url: URL, trace?: FetchTrace): Promise<boolean> {
     const origin = url.origin;
     let entry = this.entries.get(origin);
     if (!entry || entry.expiresAt < Date.now()) {
-      entry = { robot: await this.load(origin), expiresAt: Date.now() + SUCCESS_TTL_MS };
+      entry = { robot: await this.load(origin, trace), expiresAt: Date.now() + SUCCESS_TTL_MS };
       this.entries.set(origin, entry);
     }
     return entry.robot.isAllowed(url.toString(), this.config.userAgent) !== false;
   }
 
-  async assertAllowed(url: URL): Promise<void> {
-    const allowed = await this.isAllowed(url);
+  async assertAllowed(url: URL, trace?: FetchTrace): Promise<void> {
+    const allowed = await this.isAllowed(url, trace);
     if (!allowed) {
       throw new ScrapeError(
         'ROBOTS_DISALLOWED',

@@ -32,7 +32,7 @@
 
   // --- Tabs -------------------------------------------------------------
 
-  const modes = ['scrape', 'crawl', 'map', 'batch'];
+  const modes = ['scrape', 'crawl', 'map', 'batch', 'extract'];
   for (const mode of modes) {
     document.getElementById('tab-' + mode).addEventListener('click', () => {
       for (const other of modes) {
@@ -259,5 +259,87 @@
       mapStatus.textContent = '';
     } finally {
       mapButton.disabled = false;
+    }
+  });
+
+  // --- Extract ------------------------------------------------------------
+
+  const extractForm = document.getElementById('extract-form');
+  extractForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const extractButton = document.getElementById('extract-submit');
+    const extractStatus = document.getElementById('extract-status');
+    const extractOutput = document.getElementById('extract-output');
+    const url = document.getElementById('extract-url-input').value.trim();
+    if (!url) return;
+    let schema;
+    try {
+      schema = JSON.parse(document.getElementById('extract-schema-input').value);
+    } catch (error) {
+      showError(extractOutput, 'SCHEMA', 'The schema is not valid JSON. Check the brackets and commas and try again.');
+      return;
+    }
+    extractButton.disabled = true;
+    extractStatus.textContent = 'Reading the page and extracting the fields...';
+    extractOutput.replaceChildren();
+    try {
+      const { ok, data } = await postJson('/api/extract', { url, schema });
+      if (!ok) {
+        showError(extractOutput, data.error ? data.error.code : 'ERROR', data.error ? data.error.message : 'The extraction failed.');
+        extractStatus.textContent = '';
+      } else {
+        const section = el('section');
+        section.className = 'result';
+        section.append(el('h2', 'Extracted fields'));
+        const meta = el('p',
+          data.finalUrl + '  ·  Quality score ' + data.qualityScore + ' of 100' +
+          (data.recipeUsed ? '  ·  A saved recipe for this site was used' : '') +
+          (data.recipeHealed && data.recipeHealed.length > 0
+            ? '  ·  Recipe healed for: ' + data.recipeHealed.join(', ')
+            : ''));
+        meta.className = 'page-meta';
+        section.append(meta);
+
+        const table = el('table');
+        table.className = 'receipt';
+        const head = document.createElement('thead');
+        const headRow = document.createElement('tr');
+        for (const label of ['Field', 'Value', 'Found in']) {
+          headRow.append(el('th', label));
+        }
+        head.append(headRow);
+        table.append(head);
+        const body = document.createElement('tbody');
+        const fields = Object.keys(data.fieldSources);
+        for (const missing of data.missing) {
+          if (!fields.includes(missing)) fields.push(missing);
+        }
+        const valueAt = (path) => path.split('.').reduce(
+          (current, part) => (current && typeof current === 'object' ? current[part] : undefined),
+          data.data,
+        );
+        for (const field of fields) {
+          const row = document.createElement('tr');
+          const value = valueAt(field);
+          const shown = value === undefined || value === null
+            ? 'not found'
+            : typeof value === 'object' ? JSON.stringify(value) : String(value);
+          row.append(
+            el('td', field),
+            el('td', shown),
+            el('td', data.fieldSources[field] || 'not found'),
+          );
+          body.append(row);
+        }
+        table.append(body);
+        section.append(table);
+        extractOutput.append(section);
+        extractStatus.textContent = 'Done.';
+      }
+    } catch (error) {
+      showError(extractOutput, 'NETWORK', 'The request did not reach the server. Check that PageGlean is running and try again.');
+      extractStatus.textContent = '';
+    } finally {
+      extractButton.disabled = false;
     }
   });
