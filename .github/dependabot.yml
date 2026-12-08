@@ -1,0 +1,16 @@
+# Dependabot watches the npm dependencies, the Docker base image, and
+# the pinned GitHub Actions in this repository, on a weekly cycle.
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

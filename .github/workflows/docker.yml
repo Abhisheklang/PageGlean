@@ -1,0 +1,93 @@
+# Builds the PageGlean image on a GitHub runner, smoke tests the running
+# container, and only then publishes the image to GHCR. Every action is
+# pinned to a full commit hash; the version in the trailing comment is
+# the release that hash belongs to.
+name: Docker
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# The publish step needs packages: write. Nothing else is granted.
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build the image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          push: false
+          tags: pageglean:smoke
+          provenance: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test the running container
+        run: |
+          docker run --detach --name pageglean --publish 3000:3000 pageglean:smoke
+          healthy=""
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:3000/health >/dev/null; then
+              healthy="yes"
+              break
+            fi
+            sleep 2
+          done
+          if [ -z "$healthy" ]; then
+            echo "The container did not answer /health in time."
+            docker logs pageglean
+            exit 1
+          fi
+          curl --fail --silent http://127.0.0.1:3000/ | grep --fixed-strings --quiet "<title>PageGlean</title>"
+          curl --fail --silent --request POST \
+            --header "Content-Type: application/json" \
+            --data '{"url": "https://example.com"}' \
+            http://127.0.0.1:3000/api/scrape > scrape-result.json
+          grep --fixed-strings --quiet '"markdown"' scrape-result.json
+          grep --fixed-strings --quiet "Example Domain" scrape-result.json
+          echo "Smoke test passed: health, the playground page, and a live scrape of example.com all answered from the running container."
+
+      - name: Show the container logs when a step failed
+        if: failure()
+        run: docker logs pageglean || true
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Work out the image tags
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/abhisheklang/pageglean
+          tags: |
+            type=raw,value=latest
+            type=sha,format=long
+
+      - name: Build and push the image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
