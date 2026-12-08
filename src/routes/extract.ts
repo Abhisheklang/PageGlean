@@ -1,10 +1,12 @@
 import type { Express, Request, Response } from 'express';
 import { z } from 'zod';
+import type { AppConfig } from '../config.js';
 import { extractFromHtml, isValidSelector } from '../extract/extract.js';
 import { ExtractService } from '../extract/service.js';
 import { RecipeStore, hostOfUrl, normaliseHost } from '../extract/recipes.js';
-import { parseExtractionSchema } from '../extract/schema.js';
+import { parseExtractionSchema, type ExtractionSchema } from '../extract/schema.js';
 import { ScrapeError } from '../guard/errors.js';
+import { buildSchemaFromDescriptions } from '../llm/schemas.js';
 import type { SnapshotStore } from '../snapshots/store.js';
 import type { ConcurrencyGate } from '../security/inbound.js';
 import { logEvent } from '../security/log.js';
@@ -34,6 +36,20 @@ const extractRequest = z
     url: urlField.optional(),
     snapshotId: z.string().min(1, 'The snapshotId field is empty.').optional(),
     schema: z.unknown(),
+    // Plain-language field descriptions, as an alternative to a
+    // schema: "the price", "whether it is in stock". A schema is
+    // built from them before the extraction runs, and the response
+    // records which route built it as schemaSource.
+    fields: z
+      .array(
+        z
+          .string()
+          .min(1, 'A field description is empty. Describe the field in words.')
+          .max(300, 'A field description is longer than 300 characters. Shorten it.'),
+      )
+      .min(1, 'Send at least one field description.')
+      .max(50, 'At most 50 field descriptions are accepted.')
+      .optional(),
     verifyVisually: z.boolean().optional(),
     format: z.enum(['citations']).optional(),
     includeEmbeddings: z.boolean().optional(),
@@ -89,6 +105,7 @@ const recipeRequest = z
   .strict();
 
 export interface ExtractRoutesDeps {
+  config: AppConfig;
   extractService: ExtractService;
   recipes: RecipeStore;
   snapshots: SnapshotStore | null;
@@ -98,7 +115,7 @@ export interface ExtractRoutesDeps {
 }
 
 export function registerExtractRoutes(app: Express, deps: ExtractRoutesDeps): void {
-  const { extractService, recipes, snapshots, limiter, gate, tiers } = deps;
+  const { config, extractService, recipes, snapshots, limiter, gate, tiers } = deps;
 
   // Runs one extraction under the concurrency gate, answering 429 when
   // the server is busy, and always releasing the slot.
@@ -158,18 +175,38 @@ export function registerExtractRoutes(app: Express, deps: ExtractRoutesDeps): vo
         if (!parsed.success) {
           throw new ScrapeError('INVALID_REQUEST', describeIssues(parsed.error));
         }
-        const { url, snapshotId, verifyVisually, format, includeEmbeddings } = parsed.data;
+        const { url, snapshotId, verifyVisually, format, includeEmbeddings, fields } = parsed.data;
         if ((url === undefined) === (snapshotId === undefined)) {
           throw new ScrapeError(
             'INVALID_REQUEST',
             'Send exactly one of url (extract from a live page) or snapshotId (extract from a stored snapshot).',
           );
         }
-        const schema = parseExtractionSchema(parsed.data.schema);
-        const options = { verifyVisually, format, includeEmbeddings };
+        if (fields !== undefined && parsed.data.schema !== undefined) {
+          throw new ScrapeError(
+            'INVALID_REQUEST',
+            'Send either a schema or plain-language fields, not both.',
+          );
+        }
+        let schema: ExtractionSchema;
+        let schemaOptions: { schemaSource?: 'deterministic' | 'provider'; providerUsage?: { promptTokens: number; completionTokens: number; totalTokens: number } } = {};
+        let schemaWarnings: string[] = [];
+        if (fields !== undefined) {
+          const built = await buildSchemaFromDescriptions(config, fields);
+          schema = built.schema;
+          schemaOptions = {
+            schemaSource: built.schemaSource,
+            ...(built.usage ? { providerUsage: built.usage } : {}),
+          };
+          schemaWarnings = built.warnings;
+        } else {
+          schema = parseExtractionSchema(parsed.data.schema);
+        }
+        const options = { verifyVisually, format, includeEmbeddings, ...schemaOptions };
         const result = url
           ? await extractService.extractFromUrl(url, schema, options)
           : await extractService.extractFromSnapshot(snapshotId as string, schema, options);
+        if (schemaWarnings.length > 0) result.warnings.unshift(...schemaWarnings);
         if (url && result.engine === 'browser') tiers.browser.record(source);
         logEvent('info', 'extraction_completed', {
           requestId: requestIdOf(response),

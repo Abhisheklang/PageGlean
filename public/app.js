@@ -68,15 +68,25 @@
 
   // --- Tabs -------------------------------------------------------------
 
-  const modes = ['scrape', 'crawl', 'map', 'batch', 'extract', 'keys'];
+  const modes = ['scrape', 'crawl', 'map', 'batch', 'extract', 'endpoints', 'keys'];
+  let activeTab = 'scrape';
+  let endpointsLoaded = false;
+
+  function activateTab(mode) {
+    activeTab = mode;
+    for (const other of modes) {
+      const selected = other === mode;
+      document.getElementById('tab-' + other).setAttribute('aria-selected', String(selected));
+      document.getElementById('panel-' + other).hidden = !selected;
+    }
+    const tools = document.getElementById('playground-tools');
+    if (tools) tools.hidden = mode === 'keys';
+    if (mode === 'endpoints' && !endpointsLoaded) loadEndpoints();
+    refreshPlaygroundTools();
+  }
+
   for (const mode of modes) {
-    document.getElementById('tab-' + mode).addEventListener('click', () => {
-      for (const other of modes) {
-        const selected = other === mode;
-        document.getElementById('tab-' + other).setAttribute('aria-selected', String(selected));
-        document.getElementById('panel-' + other).hidden = !selected;
-      }
-    });
+    document.getElementById('tab-' + mode).addEventListener('click', () => activateTab(mode));
   }
 
   // --- Scrape -----------------------------------------------------------
@@ -380,6 +390,500 @@
     }
   });
 
+  // --- Schema builder ---------------------------------------------------
+
+  const schemaTextarea = document.getElementById('extract-schema-input');
+  const schemaBuilderRows = document.getElementById('schema-builder-rows');
+  const schemaBuilderStatus = document.getElementById('schema-builder-status');
+  let playgroundToolsReady = false;
+  let schemaFields = [];
+  let schemaRowSequence = 0;
+  let syncingSchemaBuilder = false;
+
+  function cloneSchemaFields(fields) {
+    return JSON.parse(JSON.stringify(fields || {}));
+  }
+
+  function schemaTypeValue(spec) {
+    if (!spec || typeof spec !== 'object') return 'string';
+    if (spec.type === 'array') {
+      const itemType = spec.items && spec.items.type ? spec.items.type : 'string';
+      return 'array:' + itemType;
+    }
+    return ['string', 'number', 'boolean', 'object'].includes(spec.type) ? spec.type : 'string';
+  }
+
+  function builderFieldFromSpec(name, spec) {
+    const safeSpec = spec && typeof spec === 'object' ? spec : { type: 'string' };
+    return {
+      name,
+      typeValue: schemaTypeValue(safeSpec),
+      description: typeof safeSpec.description === 'string' ? safeSpec.description : '',
+      fields: safeSpec.type === 'object' ? cloneSchemaFields(safeSpec.fields) : undefined,
+    };
+  }
+
+  function schemaBuilderControl(labelText, control, className) {
+    const wrapper = el('div');
+    wrapper.className = className ? 'field ' + className : 'field';
+    const label = el('label', labelText);
+    label.htmlFor = control.id;
+    wrapper.append(label, control);
+    return wrapper;
+  }
+
+  function renderSchemaBuilder() {
+    schemaBuilderRows.replaceChildren();
+    schemaFields.forEach((field, index) => {
+      const row = el('div');
+      row.className = 'schema-builder-row';
+      row.dataset.index = String(index);
+      const idBase = 'schema-field-' + (++schemaRowSequence);
+
+      const nameInput = document.createElement('input');
+      nameInput.type = 'text';
+      nameInput.id = idBase + '-name';
+      nameInput.className = 'schema-field-name';
+      nameInput.value = field.name;
+      nameInput.autocomplete = 'off';
+
+      const typeSelect = document.createElement('select');
+      typeSelect.id = idBase + '-type';
+      typeSelect.className = 'schema-field-type';
+      for (const [value, text] of [
+        ['string', 'Text (string)'],
+        ['number', 'Number'],
+        ['boolean', 'Yes or no (boolean)'],
+        ['array:string', 'List of text'],
+        ['array:number', 'List of numbers'],
+        ['array:boolean', 'List of yes-or-no values'],
+        ['object', 'Nested fields (object)'],
+      ]) {
+        const option = el('option', text);
+        option.value = value;
+        typeSelect.append(option);
+      }
+      typeSelect.value = field.typeValue;
+
+      const descriptionInput = document.createElement('input');
+      descriptionInput.type = 'text';
+      descriptionInput.id = idBase + '-description';
+      descriptionInput.className = 'schema-field-description';
+      descriptionInput.value = field.description;
+      descriptionInput.autocomplete = 'off';
+
+      const removeButton = el('button', 'Remove field');
+      removeButton.type = 'button';
+      removeButton.className = 'schema-field-remove';
+      removeButton.addEventListener('click', () => removeSchemaField(index));
+
+      row.append(
+        schemaBuilderControl('Field name', nameInput),
+        schemaBuilderControl('Field type', typeSelect, 'field-type'),
+        schemaBuilderControl('Description', descriptionInput),
+        removeButton,
+      );
+      for (const control of [nameInput, typeSelect, descriptionInput]) {
+        control.addEventListener('input', updateSchemaFromBuilder);
+        control.addEventListener('change', updateSchemaFromBuilder);
+      }
+      schemaBuilderRows.append(row);
+    });
+  }
+
+  function updateSchemaFromBuilder() {
+    if (syncingSchemaBuilder) return;
+    const nextFields = [];
+    const seenNames = new Set();
+    let problem = '';
+    for (const row of schemaBuilderRows.querySelectorAll('.schema-builder-row')) {
+      const index = Number(row.dataset.index);
+      const previous = schemaFields[index] || {};
+      const name = row.querySelector('.schema-field-name').value.trim();
+      const typeValue = row.querySelector('.schema-field-type').value;
+      const description = row.querySelector('.schema-field-description').value.trim();
+      if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(name)) {
+        problem = 'A field name must start with a letter or underscore and use only letters, numbers, dashes and underscores.';
+      } else if (seenNames.has(name)) {
+        problem = 'Field names must be different from one another.';
+      }
+      seenNames.add(name);
+      let fields;
+      if (typeValue === 'object') {
+        fields = previous.typeValue === 'object' && previous.fields
+          ? cloneSchemaFields(previous.fields)
+          : { value: { type: 'string' } };
+      }
+      nextFields.push({ name, typeValue, description, fields });
+    }
+    if (problem) {
+      schemaBuilderStatus.textContent = problem + ' The JSON has not been changed.';
+      refreshPlaygroundTools();
+      return;
+    }
+    schemaFields = nextFields;
+    const fields = {};
+    for (const field of schemaFields) {
+      let spec;
+      if (field.typeValue.startsWith('array:')) {
+        spec = { type: 'array', items: { type: field.typeValue.slice('array:'.length) } };
+      } else if (field.typeValue === 'object') {
+        spec = { type: 'object', fields: cloneSchemaFields(field.fields) };
+      } else {
+        spec = { type: field.typeValue };
+      }
+      if (field.description) spec.description = field.description;
+      fields[field.name] = spec;
+    }
+    syncingSchemaBuilder = true;
+    schemaTextarea.value = JSON.stringify({ type: 'object', fields }, null, 2);
+    syncingSchemaBuilder = false;
+    schemaBuilderStatus.textContent = '';
+    refreshPlaygroundTools();
+  }
+
+  function removeSchemaField(index) {
+    if (schemaFields.length <= 1) {
+      schemaBuilderStatus.textContent = 'Keep at least one field in the schema.';
+      return;
+    }
+    schemaFields.splice(index, 1);
+    renderSchemaBuilder();
+    updateSchemaFromBuilder();
+  }
+
+  function loadSchemaBuilderFromJson(showProblem) {
+    if (syncingSchemaBuilder) return;
+    try {
+      const parsed = JSON.parse(schemaTextarea.value);
+      if (
+        !parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
+        parsed.type !== 'object' || !parsed.fields ||
+        typeof parsed.fields !== 'object' || Array.isArray(parsed.fields)
+      ) {
+        throw new Error('not an object schema');
+      }
+      schemaFields = Object.entries(parsed.fields).map(([name, spec]) => builderFieldFromSpec(name, spec));
+      renderSchemaBuilder();
+      schemaBuilderStatus.textContent = '';
+    } catch (error) {
+      if (showProblem) {
+        schemaBuilderStatus.textContent = 'The builder is showing the last valid schema because the JSON is not valid or is not an object schema.';
+      }
+    }
+    refreshPlaygroundTools();
+  }
+
+  document.getElementById('schema-add-field').addEventListener('click', () => {
+    let number = schemaFields.length + 1;
+    let name = 'field' + number;
+    const names = new Set(schemaFields.map((field) => field.name));
+    while (names.has(name)) {
+      number += 1;
+      name = 'field' + number;
+    }
+    schemaFields.push({ name, typeValue: 'string', description: '', fields: undefined });
+    renderSchemaBuilder();
+    updateSchemaFromBuilder();
+    const rows = schemaBuilderRows.querySelectorAll('.schema-builder-row');
+    const lastRow = rows[rows.length - 1];
+    if (lastRow) lastRow.querySelector('.schema-field-name').focus();
+  });
+  schemaTextarea.addEventListener('input', () => loadSchemaBuilderFromJson(true));
+  loadSchemaBuilderFromJson(false);
+
+  // --- Endpoints --------------------------------------------------------
+
+  async function loadEndpoints() {
+    const endpointsStatus = document.getElementById('endpoints-status');
+    const endpointsOutput = document.getElementById('endpoints-output');
+    endpointsStatus.textContent = 'Reading the OpenAPI document...';
+    try {
+      const { ok, data } = await getJson('/api/openapi.json');
+      if (!ok || !data || !data.paths) {
+        showError(endpointsOutput, 'OPENAPI', 'The OpenAPI document could not be read from this server.');
+        endpointsStatus.textContent = '';
+        return;
+      }
+      const rows = [];
+      for (const [path, methods] of Object.entries(data.paths).sort(([a], [b]) => a.localeCompare(b))) {
+        for (const method of ['get', 'post', 'delete', 'put', 'patch']) {
+          const operation = methods[method];
+          if (!operation) continue;
+          rows.push({ method, path, summary: operation.summary || 'No summary in the OpenAPI document.' });
+        }
+      }
+      const table = el('table');
+      table.className = 'receipt endpoints';
+      const head = document.createElement('thead');
+      const headRow = document.createElement('tr');
+      for (const label of ['Method', 'Path', 'What it does']) headRow.append(el('th', label));
+      head.append(headRow);
+      table.append(head);
+      const body = document.createElement('tbody');
+      for (const rowData of rows) {
+        const row = document.createElement('tr');
+        const method = el('td', rowData.method);
+        method.className = 'method';
+        const path = el('td', rowData.path);
+        path.className = 'path';
+        row.append(method, path, el('td', rowData.summary));
+        body.append(row);
+      }
+      table.append(body);
+      endpointsOutput.replaceChildren(table);
+      endpointsLoaded = true;
+      endpointsStatus.textContent = rows.length + ' endpoints read from the OpenAPI document.';
+    } catch (error) {
+      showError(endpointsOutput, 'NETWORK', 'The request did not reach the server. Check that PageGlean is running and try again.');
+      endpointsStatus.textContent = '';
+    }
+  }
+
+  document.getElementById('endpoints-refresh').addEventListener('click', loadEndpoints);
+
+  // --- Request code and shareable links ---------------------------------
+
+  const snippetLanguage = document.getElementById('snippet-language');
+  const snippetOutput = document.getElementById('snippet-output');
+  const shareLinkOutput = document.getElementById('share-link-output');
+  const shareStatus = document.getElementById('share-status');
+  let shareLinkIsCurrent = false;
+  playgroundToolsReady = true;
+  updateSnippet();
+
+  const stateTextIds = {
+    scrape: ['url-input'],
+    crawl: ['crawl-url-input', 'crawl-max-pages', 'crawl-max-depth'],
+    map: ['map-url-input', 'map-limit'],
+    batch: ['batch-urls-input'],
+    extract: ['extract-url-input', 'extract-schema-input'],
+    endpoints: [],
+    keys: ['key-name-input', 'key-rate-input', 'key-quota-input'],
+  };
+
+  function controlValue(id) {
+    const control = document.getElementById(id);
+    return control ? control.value : '';
+  }
+
+  function numberValue(id, fallback) {
+    const value = Number(controlValue(id));
+    return Number.isFinite(value) && controlValue(id) !== '' ? value : fallback;
+  }
+
+  function playgroundRequest() {
+    if (activeTab === 'scrape') {
+      return { method: 'POST', path: '/api/scrape', body: { url: controlValue('url-input').trim() } };
+    }
+    if (activeTab === 'crawl') {
+      return {
+        method: 'POST',
+        path: '/api/crawl',
+        body: {
+          url: controlValue('crawl-url-input').trim(),
+          maxPages: numberValue('crawl-max-pages', 10),
+          maxDepth: numberValue('crawl-max-depth', 2),
+          allowExternalLinks: document.getElementById('crawl-external').checked,
+        },
+      };
+    }
+    if (activeTab === 'map') {
+      return {
+        method: 'POST',
+        path: '/api/map',
+        body: { url: controlValue('map-url-input').trim(), limit: numberValue('map-limit', 1000) },
+      };
+    }
+    if (activeTab === 'batch') {
+      const urls = controlValue('batch-urls-input')
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line !== '');
+      return { method: 'POST', path: '/api/batch', body: { urls } };
+    }
+    if (activeTab === 'extract') {
+      let schema;
+      try {
+        schema = JSON.parse(controlValue('extract-schema-input'));
+      } catch (error) {
+        schema = controlValue('extract-schema-input');
+      }
+      return {
+        method: 'POST',
+        path: '/api/extract',
+        body: { url: controlValue('extract-url-input').trim(), schema },
+      };
+    }
+    if (activeTab === 'endpoints') return { method: 'GET', path: '/api/openapi.json' };
+    return { method: 'GET', path: '/api/keys' };
+  }
+
+  function shellQuote(value) {
+    return "'" + String(value).replaceAll("'", "'\\''") + "'";
+  }
+
+  function curlSnippet(request) {
+    const lines = [];
+    const parts = ['curl'];
+    if (request.method !== 'GET') parts.push('-X', request.method);
+    parts.push(shellQuote(window.location.origin + request.path));
+    lines.push(parts.join(' '));
+    if (request.body !== undefined) lines.push("  -H 'Content-Type: application/json'");
+    if (currentApiKey()) lines.push("  -H 'Authorization: Bearer $PAGEGLEAN_API_KEY'");
+    if (request.body !== undefined) lines.push('  -d ' + shellQuote(JSON.stringify(request.body, null, 2)));
+    return lines.join(' \\\n');
+  }
+
+  function javascriptSnippet(request) {
+    const lines = [];
+    if (request.body !== undefined) {
+      lines.push('const body = ' + JSON.stringify(request.body, null, 2) + ';', '');
+    }
+    const options = [];
+    options.push("  method: '" + request.method + "'");
+    const headers = [];
+    if (request.body !== undefined) headers.push("    'Content-Type': 'application/json'");
+    if (currentApiKey()) headers.push("    Authorization: 'Bearer ' + (process.env.PAGEGLEAN_API_KEY || '')");
+    if (headers.length > 0) options.push('  headers: {\n' + headers.join(',\n') + '\n  }');
+    if (request.body !== undefined) options.push('  body: JSON.stringify(body)');
+    lines.push(
+      'const response = await fetch(' + JSON.stringify(window.location.origin + request.path) + ', {',
+      options.join(',\n'),
+      '});',
+      'const data = await response.json();',
+      "if (!response.ok) throw new Error(data.error ? data.error.message : 'The request failed.');",
+      'console.log(data);',
+    );
+    return lines.join('\n');
+  }
+
+  function pythonSnippet(request) {
+    const lines = [
+      'import json',
+      'import os',
+      'from urllib.request import Request, urlopen',
+      '',
+      'url = ' + JSON.stringify(window.location.origin + request.path),
+    ];
+    const headers = [];
+    if (request.body !== undefined) {
+      lines.push('payload = json.loads(' + JSON.stringify(JSON.stringify(request.body)) + ')');
+      headers.push('"Content-Type": "application/json"');
+    }
+    if (currentApiKey()) {
+      headers.push('"Authorization": "Bearer " + os.environ.get("PAGEGLEAN_API_KEY", "")');
+    }
+    lines.push('headers = {' + headers.join(', ') + '}');
+    if (request.body !== undefined) {
+      lines.push('request = Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")');
+    } else {
+      lines.push('request = Request(url, headers=headers, method="GET")');
+    }
+    lines.push(
+      'with urlopen(request) as response:',
+      '    data = json.load(response)',
+      'print(json.dumps(data, indent=2))',
+    );
+    return lines.join('\n');
+  }
+
+  function updateSnippet() {
+    const request = playgroundRequest();
+    if (snippetLanguage.value === 'javascript') snippetOutput.value = javascriptSnippet(request);
+    else if (snippetLanguage.value === 'python') snippetOutput.value = pythonSnippet(request);
+    else snippetOutput.value = curlSnippet(request);
+  }
+
+  function refreshPlaygroundTools() {
+    if (!playgroundToolsReady) return;
+    updateSnippet();
+    if (shareLinkIsCurrent) {
+      shareLinkIsCurrent = false;
+      shareStatus.textContent = 'The form changed after this link was created. Create a new link to share the current values.';
+    }
+  }
+
+  snippetLanguage.addEventListener('change', updateSnippet);
+  document.getElementById('copy-snippet').addEventListener('click', async () => {
+    snippetOutput.select();
+    try {
+      await navigator.clipboard.writeText(snippetOutput.value);
+      shareStatus.textContent = 'The code is on your clipboard.';
+    } catch (error) {
+      shareStatus.textContent = 'Copy the code by hand: it is selected.';
+    }
+  });
+  document.addEventListener('input', (event) => {
+    if (event.target && event.target.closest && event.target.closest('#playground-tools')) return;
+    refreshPlaygroundTools();
+  });
+  document.addEventListener('change', (event) => {
+    if (event.target && event.target.closest && event.target.closest('#playground-tools')) return;
+    refreshPlaygroundTools();
+  });
+
+  function capturePlaygroundState() {
+    const values = {};
+    for (const id of stateTextIds[activeTab] || []) values[id] = controlValue(id);
+    if (activeTab === 'crawl') values['crawl-external'] = document.getElementById('crawl-external').checked;
+    if (activeTab === 'keys') {
+      values.scopes = [];
+      for (const box of document.querySelectorAll('input[name="scopes"]:checked')) values.scopes.push(box.value);
+    }
+    return { v: 1, tab: activeTab, values };
+  }
+
+  function encodePlaygroundState(state) {
+    const bytes = new TextEncoder().encode(JSON.stringify(state));
+    let binary = '';
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+  }
+
+  function decodePlaygroundState(encoded) {
+    let base64 = encoded.replaceAll('-', '+').replaceAll('_', '/');
+    while (base64.length % 4 !== 0) base64 += '=';
+    const binary = atob(base64);
+    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+    return JSON.parse(new TextDecoder().decode(bytes));
+  }
+
+  document.getElementById('share-link-button').addEventListener('click', () => {
+    const encoded = encodePlaygroundState(capturePlaygroundState());
+    const url = new URL(window.location.href);
+    url.hash = 'playground=' + encoded;
+    shareLinkOutput.value = url.toString();
+    history.replaceState(null, '', url);
+    shareLinkIsCurrent = true;
+    shareStatus.textContent = 'The link is in the address bar and the box below. It holds the tab and form values only.';
+    shareLinkOutput.select();
+  });
+
+  function restorePlaygroundState() {
+    if (!window.location.hash.startsWith('#playground=')) return;
+    try {
+      const state = decodePlaygroundState(window.location.hash.slice('#playground='.length));
+      if (!state || state.v !== 1 || !modes.includes(state.tab) || !state.values) return;
+      for (const id of stateTextIds[state.tab] || []) {
+        if (typeof state.values[id] === 'string') document.getElementById(id).value = state.values[id];
+      }
+      if (state.tab === 'crawl' && typeof state.values['crawl-external'] === 'boolean') {
+        document.getElementById('crawl-external').checked = state.values['crawl-external'];
+      }
+      if (state.tab === 'keys' && Array.isArray(state.values.scopes)) {
+        for (const box of document.querySelectorAll('input[name="scopes"]')) {
+          box.checked = state.values.scopes.includes(box.value);
+        }
+      }
+      if (state.tab === 'extract') loadSchemaBuilderFromJson(false);
+      activateTab(state.tab);
+      shareStatus.textContent = 'The tab and form values were restored from the shareable link.';
+    } catch (error) {
+      shareStatus.textContent = 'The shareable link in the address bar could not be read, so the playground was left as it opened.';
+    }
+  }
+
   // --- Keys (the dashboard) ------------------------------------------
 
   const keysStatus = document.getElementById('keys-status');
@@ -557,3 +1061,4 @@
   });
 
   refreshSession();
+  restorePlaygroundState();

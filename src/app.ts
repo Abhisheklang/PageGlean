@@ -19,6 +19,7 @@ import { registerExtractRoutes } from './routes/extract.js';
 import { registerFileRoutes } from './routes/files.js';
 import { registerJobRoutes } from './routes/jobs.js';
 import { registerKeyRoutes } from './routes/keys.js';
+import { registerLlmRoutes } from './routes/llm.js';
 import { registerMonitorRoutes } from './routes/monitors.js';
 import {
   describeIssues,
@@ -73,6 +74,9 @@ const LARGE_JSON_PATHS = [
   '/api/extract',
   '/api/compare',
   '/api/recipes',
+  '/api/infer-schema',
+  '/api/ask',
+  '/api/entities',
 ];
 
 export function createApp(config: AppConfig): express.Express {
@@ -288,12 +292,22 @@ export function createApp(config: AppConfig): express.Express {
     gate,
   });
   registerExtractRoutes(app, {
+    config,
     extractService,
     recipes: recipeStore,
     snapshots,
     limiter: rateLimiter,
     gate,
     tiers,
+  });
+  registerLlmRoutes(app, {
+    config,
+    scrapeService: service,
+    extractService,
+    snapshots,
+    jobStore,
+    limiter: rateLimiter,
+    gate,
   });
   registerMonitorRoutes(app, {
     monitorService,
@@ -314,7 +328,7 @@ export function createApp(config: AppConfig): express.Express {
       error: {
         code: 'NOT_FOUND',
         message:
-          'That route does not exist. The API endpoints are POST /api/scrape, POST /api/extract, POST /api/compare, POST /api/crawl, POST /api/map, POST /api/batch, POST /api/search, POST /api/parse, the recipe endpoints under /api/recipes, the monitor and schedule endpoints under /api/monitors and /api/schedules, GET /api/snapshots, the key endpoints under /api/keys, and GET /api/openapi.json, which describes every route.',
+          'That route does not exist. The API endpoints are POST /api/scrape, POST /api/extract, POST /api/compare, POST /api/infer-schema, POST /api/ask, POST /api/entities, POST /api/crawl, POST /api/map, POST /api/batch, POST /api/search, POST /api/parse, the recipe endpoints under /api/recipes, the monitor and schedule endpoints under /api/monitors and /api/schedules, GET /api/snapshots, the key endpoints under /api/keys, and GET /api/openapi.json, which describes every route.',
         requestId: requestIdOf(response),
       },
     });

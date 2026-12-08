@@ -95,6 +95,7 @@ const crawlRequest = z
       .min(0, 'stopWhenScoreBelow can be 0 at the lowest.')
       .max(1, 'stopWhenScoreBelow can be 1 at the highest.')
       .optional(),
+    autoTag: z.boolean().default(false),
     budget: budgetField,
     webhook: webhookField,
   })

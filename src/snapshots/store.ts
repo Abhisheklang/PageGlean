@@ -26,6 +26,9 @@ export interface SnapshotMeta {
   contentHash: string;
   htmlBytes: number;
   markdownBytes: number;
+  // Set after the fact by a crawl that auto-tagged this page: the
+  // tags computed from the stored markdown, written by setTags.
+  tags?: string[];
 }
 
 export interface SnapshotInput {
@@ -153,6 +156,24 @@ export class SnapshotStore {
       return { meta, markdown, html };
     } catch {
       return null;
+    }
+  }
+
+  // Writes tags onto a stored snapshot's metadata, after the fact:
+  // the tags are computed from the scrape's result, which only exists
+  // once the scrape (and its snapshot) has finished. Returns false
+  // when no snapshot with that ID is stored.
+  async setTags(id: string, tags: string[]): Promise<boolean> {
+    await this.init();
+    if (!ID_PATTERN.test(id)) return false;
+    try {
+      const raw = await readFile(path.join(this.dir, `${id}.json`), 'utf8');
+      const meta = JSON.parse(raw) as SnapshotMeta;
+      meta.tags = tags;
+      await writeFile(path.join(this.dir, `${id}.json`), JSON.stringify(meta, null, 2), 'utf8');
+      return true;
+    } catch {
+      return false;
     }
   }
 
