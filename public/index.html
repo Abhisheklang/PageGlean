@@ -12,12 +12,19 @@
   <h1>PageGlean</h1>
   <p class="lede">PageGlean turns web pages into clean markdown. Scrape one page, crawl a site, map its URLs, or run a list of pages as one batch. Each result comes with a receipt: how long it took, which engine did the work, and how many tokens the markdown uses compared with the raw HTML.</p>
 
+  <div class="field">
+    <label for="api-key-input">API key, only when this server requires one</label>
+    <input type="password" id="api-key-input" name="apiKey" placeholder="pg-..." autocomplete="off">
+    <p class="hint">Kept in this browser tab's session storage only, and sent with the requests the playground makes. Leave it empty on a server that does not require keys.</p>
+  </div>
+
   <div class="tabs" role="tablist" aria-label="PageGlean modes">
     <button type="button" role="tab" id="tab-scrape" aria-controls="panel-scrape" aria-selected="true">Scrape</button>
     <button type="button" role="tab" id="tab-crawl" aria-controls="panel-crawl" aria-selected="false">Crawl</button>
     <button type="button" role="tab" id="tab-map" aria-controls="panel-map" aria-selected="false">Map</button>
     <button type="button" role="tab" id="tab-batch" aria-controls="panel-batch" aria-selected="false">Batch</button>
     <button type="button" role="tab" id="tab-extract" aria-controls="panel-extract" aria-selected="false">Extract</button>
+    <button type="button" role="tab" id="tab-keys" aria-controls="panel-keys" aria-selected="false">Keys</button>
   </div>
 
   <section id="panel-scrape" role="tabpanel" aria-labelledby="tab-scrape">
@@ -107,9 +114,83 @@
     <div id="extract-output"></div>
   </section>
 
+  <section id="panel-keys" role="tabpanel" aria-labelledby="tab-keys" hidden>
+    <p>The dashboard for this server's API keys. Sign in with the admin token the server was started with (the PAGEGLEAN_ADMIN_TOKEN setting). A new key is shown once, when it is created or rotated; afterwards only its name, scopes and last four characters are visible.</p>
+    <form id="signin-form">
+      <div class="field">
+        <label for="admin-token-input">Admin token</label>
+        <input type="password" id="admin-token-input" name="adminToken" autocomplete="off" required>
+      </div>
+      <button type="submit" id="signin-submit">Sign in</button>
+      <button type="button" id="signout-button" hidden>Sign out</button>
+    </form>
+    <p class="status" id="keys-status" role="status"></p>
+    <div id="keys-signed-in" hidden>
+      <form id="key-create-form">
+        <div class="field">
+          <label for="key-name-input">Key name</label>
+          <input type="text" id="key-name-input" name="keyName" placeholder="What this key is for" required>
+        </div>
+        <fieldset class="field">
+          <legend>Scopes</legend>
+          <div class="field-check">
+            <input type="checkbox" id="scope-scrape" name="scopes" value="scrape" checked>
+            <label for="scope-scrape">scrape</label>
+          </div>
+          <div class="field-check">
+            <input type="checkbox" id="scope-crawl" name="scopes" value="crawl">
+            <label for="scope-crawl">crawl</label>
+          </div>
+          <div class="field-check">
+            <input type="checkbox" id="scope-map" name="scopes" value="map">
+            <label for="scope-map">map</label>
+          </div>
+          <div class="field-check">
+            <input type="checkbox" id="scope-batch" name="scopes" value="batch">
+            <label for="scope-batch">batch</label>
+          </div>
+          <div class="field-check">
+            <input type="checkbox" id="scope-extract" name="scopes" value="extract">
+            <label for="scope-extract">extract</label>
+          </div>
+          <div class="field-check">
+            <input type="checkbox" id="scope-search" name="scopes" value="search">
+            <label for="scope-search">search</label>
+          </div>
+          <div class="field-check">
+            <input type="checkbox" id="scope-parse" name="scopes" value="parse">
+            <label for="scope-parse">parse</label>
+          </div>
+          <div class="field-check">
+            <input type="checkbox" id="scope-admin-read" name="scopes" value="admin-read">
+            <label for="scope-admin-read">admin-read</label>
+          </div>
+        </fieldset>
+        <div class="field field-small">
+          <label for="key-rate-input">Requests per minute (blank uses the server default)</label>
+          <input type="number" id="key-rate-input" name="rateLimitPerMinute" min="1" max="100000">
+        </div>
+        <div class="field field-small">
+          <label for="key-quota-input">Monthly quota, 0 means none (blank uses the server default)</label>
+          <input type="number" id="key-quota-input" name="monthlyQuota" min="0" max="100000000">
+        </div>
+        <button type="submit" id="key-create-submit">Create key</button>
+      </form>
+      <div id="key-secret-box" class="warnings" hidden>
+        <p>Copy this key now. It will not be shown again.</p>
+        <div class="field">
+          <label for="key-secret-output">New key</label>
+          <input type="text" id="key-secret-output" readonly>
+        </div>
+        <button type="button" id="key-secret-copy">Copy the key</button>
+      </div>
+      <div id="keys-output"></div>
+    </div>
+  </section>
+
   <hr class="rule">
   <footer>
-    <p>The same work is available as an API: POST /api/scrape, /api/extract, /api/compare, /api/crawl, /api/map, /api/batch, /api/search and /api/parse, recipes under /api/recipes, page watches under /api/monitors, recurring work under /api/schedules, and stored scrapes under GET /api/snapshots. PageGlean reads each site's robots.txt, spaces out requests to a host, and refuses private and reserved network addresses. Source and documentation: <a href="https://github.com/Abhisheklang/PageGlean">github.com/Abhisheklang/PageGlean</a>.</p>
+    <p>The same work is available as an API: POST /api/scrape, /api/extract, /api/compare, /api/crawl, /api/map, /api/batch, /api/search and /api/parse, recipes under /api/recipes, page watches under /api/monitors, recurring work under /api/schedules, stored scrapes under GET /api/snapshots, job results as a stream under GET /api/crawl/{id}/stream and /api/batch/{id}/stream, and API keys under /api/keys. The full API is described at GET /api/openapi.json, and the same tools run over MCP from the pageglean-mcp entry point. PageGlean reads each site's robots.txt, spaces out requests to a host, and refuses private and reserved network addresses. Source and documentation: <a href="https://github.com/Abhisheklang/PageGlean">github.com/Abhisheklang/PageGlean</a>.</p>
   </footer>
 </main>
 

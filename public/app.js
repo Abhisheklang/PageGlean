@@ -20,19 +20,55 @@
     output.append(box);
   }
 
+  // The playground's API key lives in session storage: it survives a
+  // reload of the tab, is gone when the tab closes, and is never
+  // written to disk or sent anywhere but this server.
+  function currentApiKey() {
+    try {
+      return sessionStorage.getItem('pageglean-api-key') || '';
+    } catch (error) {
+      return '';
+    }
+  }
+
+  function authHeaders(extra) {
+    const headers = Object.assign({}, extra || {});
+    const key = currentApiKey();
+    if (key) headers['Authorization'] = 'Bearer ' + key;
+    return headers;
+  }
+
   async function postJson(path, body) {
     const response = await fetch(path, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(body),
     });
     const data = await response.json();
     return { ok: response.ok, data };
   }
 
+  async function getJson(path) {
+    const response = await fetch(path, { headers: authHeaders() });
+    const data = await response.json();
+    return { ok: response.ok, data };
+  }
+
+  const apiKeyInput = document.getElementById('api-key-input');
+  apiKeyInput.value = currentApiKey();
+  apiKeyInput.addEventListener('change', () => {
+    try {
+      const value = apiKeyInput.value.trim();
+      if (value) sessionStorage.setItem('pageglean-api-key', value);
+      else sessionStorage.removeItem('pageglean-api-key');
+    } catch (error) {
+      // Session storage unavailable; the key simply will not persist.
+    }
+  });
+
   // --- Tabs -------------------------------------------------------------
 
-  const modes = ['scrape', 'crawl', 'map', 'batch', 'extract'];
+  const modes = ['scrape', 'crawl', 'map', 'batch', 'extract', 'keys'];
   for (const mode of modes) {
     document.getElementById('tab-' + mode).addEventListener('click', () => {
       for (const other of modes) {
@@ -158,14 +194,14 @@
       }
       const id = data.id;
       for (;;) {
-        const summaryResponse = await fetch('/api/' + kind + '/' + id);
-        const summary = await summaryResponse.json();
+        const summaryFetch = await getJson('/api/' + kind + '/' + id);
+        const summary = summaryFetch.data;
         const progress = summary.progress || { completed: 0, discovered: 0 };
         jobStatus.textContent =
           'Job ' + summary.status + ': ' + progress.completed + ' of ' + progress.discovered + ' pages done.';
         if (summary.status === 'done' || summary.status === 'failed' || summary.status === 'cancelled') {
-          const resultsResponse = await fetch('/api/' + kind + '/' + id + '/results');
-          const results = await resultsResponse.json();
+          const resultsFetch = await getJson('/api/' + kind + '/' + id + '/results');
+          const results = resultsFetch.data;
           showJobResults(jobOutput, results);
           jobStatus.textContent =
             'Job ' + summary.status + '.' + (summary.note ? ' ' + summary.note : '');
@@ -343,3 +379,181 @@
       extractButton.disabled = false;
     }
   });
+
+  // --- Keys (the dashboard) ------------------------------------------
+
+  const keysStatus = document.getElementById('keys-status');
+  const keysSignedInBox = document.getElementById('keys-signed-in');
+  const keysOutput = document.getElementById('keys-output');
+  const signinForm = document.getElementById('signin-form');
+  const signoutButton = document.getElementById('signout-button');
+  const secretBox = document.getElementById('key-secret-box');
+  const secretOutput = document.getElementById('key-secret-output');
+
+  async function adminCall(method, path, body) {
+    const response = await fetch(path, {
+      method,
+      headers: authHeaders({ 'Content-Type': 'application/json', 'X-PageGlean-Admin': '1' }),
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const data = await response.json().catch(() => null);
+    return { ok: response.ok, status: response.status, data };
+  }
+
+  function showSecret(secret) {
+    secretOutput.value = secret;
+    secretBox.hidden = false;
+    secretOutput.focus();
+    secretOutput.select();
+  }
+
+  document.getElementById('key-secret-copy').addEventListener('click', async () => {
+    secretOutput.select();
+    try {
+      await navigator.clipboard.writeText(secretOutput.value);
+      keysStatus.textContent = 'The key is on your clipboard.';
+    } catch (error) {
+      keysStatus.textContent = 'Copy it by hand: the key is selected.';
+    }
+  });
+
+  function showKeys(keys) {
+    keysOutput.replaceChildren();
+    if (keys.length === 0) {
+      keysOutput.append(el('p', 'No keys yet. Create the first one with the form above.'));
+      return;
+    }
+    const table = el('table');
+    table.className = 'receipt';
+    const head = document.createElement('thead');
+    const headRow = document.createElement('tr');
+    for (const label of ['Name', 'Ends with', 'Scopes', 'Limits', 'Last used', 'State', 'Actions']) {
+      headRow.append(el('th', label));
+    }
+    head.append(headRow);
+    table.append(head);
+    const body = document.createElement('tbody');
+    for (const key of keys) {
+      const row = document.createElement('tr');
+      const limits =
+        key.rateLimitPerMinute + ' per minute' +
+        (key.monthlyQuota > 0 ? ', ' + key.monthlyQuota + ' per month' : ', no monthly quota');
+      row.append(
+        el('td', key.name),
+        el('td', '...' + key.suffix),
+        el('td', key.scopes.join(', ')),
+        el('td', limits),
+        el('td', key.lastUsedAt ? key.lastUsedAt : 'never'),
+        el('td', key.revoked ? 'revoked' : 'active'),
+      );
+      const actions = el('td');
+      const usageButton = el('button', 'Usage');
+      usageButton.type = 'button';
+      usageButton.addEventListener('click', async () => {
+        const { ok, data } = await adminCall('GET', '/api/keys/' + key.id + '/usage');
+        keysStatus.textContent = ok
+          ? key.name + ': ' + data.total + ' requests in total, ' + data.month.requests + ' this month (' + data.month.month + ').'
+          : 'Usage could not be read: ' + (data && data.error ? data.error.message : 'unknown error');
+      });
+      actions.append(usageButton);
+      if (!key.revoked) {
+        const rotateButton = el('button', 'Rotate');
+        rotateButton.type = 'button';
+        rotateButton.addEventListener('click', async () => {
+          const { ok, data } = await adminCall('POST', '/api/keys/' + key.id + '/rotate', {});
+          if (ok) {
+            showSecret(data.secret);
+            keysStatus.textContent = 'The key was rotated. The old key no longer works.';
+            loadKeys();
+          } else {
+            keysStatus.textContent = 'Rotation failed: ' + (data && data.error ? data.error.message : 'unknown error');
+          }
+        });
+        const revokeButton = el('button', 'Revoke');
+        revokeButton.type = 'button';
+        revokeButton.addEventListener('click', async () => {
+          const { ok, data } = await adminCall('POST', '/api/keys/' + key.id + '/revoke', {});
+          keysStatus.textContent = ok
+            ? 'The key was revoked. It stops working at once.'
+            : 'Revocation failed: ' + (data && data.error ? data.error.message : 'unknown error');
+          if (ok) loadKeys();
+        });
+        actions.append(document.createTextNode(' '), rotateButton, document.createTextNode(' '), revokeButton);
+      }
+      row.append(actions);
+      body.append(row);
+    }
+    table.append(body);
+    keysOutput.append(table);
+  }
+
+  async function loadKeys() {
+    const { ok, data } = await adminCall('GET', '/api/keys');
+    if (ok) {
+      showKeys(data.keys);
+    } else if (data && data.error && data.error.code === 'KEY_MANAGEMENT_OFF') {
+      keysStatus.textContent = data.error.message;
+    }
+  }
+
+  async function refreshSession() {
+    const { data } = await adminCall('GET', '/api/admin/session');
+    const signedIn = Boolean(data && data.signedIn);
+    keysSignedInBox.hidden = !signedIn;
+    signoutButton.hidden = !signedIn;
+    document.getElementById('signin-submit').hidden = signedIn;
+    document.getElementById('admin-token-input').disabled = signedIn;
+    if (signedIn) loadKeys();
+  }
+
+  signinForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const tokenInput = document.getElementById('admin-token-input');
+    const token = tokenInput.value;
+    if (!token) return;
+    const { ok, data } = await adminCall('POST', '/api/admin/session', { token });
+    tokenInput.value = '';
+    if (ok) {
+      keysStatus.textContent = 'Signed in. The session lasts 30 minutes.';
+      refreshSession();
+    } else {
+      keysStatus.textContent = data && data.error ? data.error.message : 'Sign-in failed.';
+    }
+  });
+
+  signoutButton.addEventListener('click', async () => {
+    await adminCall('DELETE', '/api/admin/session');
+    secretBox.hidden = true;
+    keysStatus.textContent = 'Signed out.';
+    refreshSession();
+  });
+
+  document.getElementById('key-create-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const scopes = [];
+    for (const box of document.querySelectorAll('input[name="scopes"]:checked')) {
+      scopes.push(box.value);
+    }
+    if (scopes.length === 0) {
+      keysStatus.textContent = 'Give the key at least one scope.';
+      return;
+    }
+    const body = {
+      name: document.getElementById('key-name-input').value.trim(),
+      scopes,
+    };
+    const rate = document.getElementById('key-rate-input').value;
+    if (rate !== '') body.rateLimitPerMinute = Number(rate);
+    const quota = document.getElementById('key-quota-input').value;
+    if (quota !== '') body.monthlyQuota = Number(quota);
+    const { ok, data } = await adminCall('POST', '/api/keys', body);
+    if (ok) {
+      showSecret(data.secret);
+      keysStatus.textContent = 'Key created.';
+      loadKeys();
+    } else {
+      keysStatus.textContent = 'Creation failed: ' + (data && data.error ? data.error.message : 'unknown error');
+    }
+  });
+
+  refreshSession();

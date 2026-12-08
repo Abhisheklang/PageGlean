@@ -1,12 +1,14 @@
-import type { Express, Request, Response } from 'express';
+import type { Express, NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
 import type { AppConfig } from '../config.js';
 import { runCrawl, type CrawlOptions } from '../crawl/crawler.js';
 import { ScrapeError } from '../guard/errors.js';
 import { JobRunner, JobStore, summarizeJob, type JobKind } from '../jobs/store.js';
 import { runBatch } from '../jobs/work.js';
+import { callerOf } from '../keys/auth.js';
 import type { ScrapeService } from '../scrape/service.js';
 import { logEvent } from '../security/log.js';
+import type { WebhookConfig, WebhookService } from '../webhooks/deliver.js';
 import {
   describeIssues,
   methodNotAllowed,
@@ -41,6 +43,20 @@ const budgetField = z
       .min(1, 'budget.maxDurationMs must be at least 1.')
       .max(3_600_000, 'budget.maxDurationMs can be at most 3600000 (one hour).')
       .optional(),
+  })
+  .strict()
+  .optional();
+
+// A webhook registered with a job: the receiver URL and the secret
+// deliveries are signed with. The URL is checked against the address
+// policy before the job is created; the secret is never served back.
+const webhookField = z
+  .object({
+    url: urlField,
+    secret: z
+      .string()
+      .min(8, 'The webhook secret must be at least 8 characters. Choose a longer one.')
+      .max(512, 'The webhook secret is longer than 512 characters. Shorten it.'),
   })
   .strict()
   .optional();
@@ -80,6 +96,7 @@ const crawlRequest = z
       .max(1, 'stopWhenScoreBelow can be 1 at the highest.')
       .optional(),
     budget: budgetField,
+    webhook: webhookField,
   })
   .strict();
 
@@ -90,6 +107,7 @@ const batchRequest = z
       .min(1, 'Send at least one URL in the urls list.')
       .max(50, 'A batch holds at most 50 URLs. Split a longer list into several batches.'),
     budget: budgetField,
+    webhook: webhookField,
   })
   .strict();
 
@@ -99,6 +117,7 @@ export interface JobRoutesDeps {
   store: JobStore;
   runner: JobRunner;
   limiter: Limiter;
+  webhooks: WebhookService;
 }
 
 function jobNotFound(response: Response, kind: JobKind): void {
@@ -111,7 +130,7 @@ function jobNotFound(response: Response, kind: JobKind): void {
 }
 
 export function registerJobRoutes(app: Express, deps: JobRoutesDeps): void {
-  const { config, service, store, runner, limiter } = deps;
+  const { config, service, store, runner, limiter, webhooks } = deps;
 
   const startJob = (
     kind: JobKind,
@@ -119,8 +138,12 @@ export function registerJobRoutes(app: Express, deps: JobRoutesDeps): void {
     response: Response,
     seedUrl: string | undefined,
     body: Parameters<JobRunner['submit']>[1],
+    webhook?: WebhookConfig,
   ): void => {
-    const job = store.create(kind, seedUrl);
+    const job = store.create(kind, seedUrl, {
+      webhook,
+      ownerKeyId: callerOf(response).keyId,
+    });
     if (!runner.submit(job, body)) {
       job.status = 'failed';
       job.finishedAt = Date.now();
@@ -142,40 +165,50 @@ export function registerJobRoutes(app: Express, deps: JobRoutesDeps): void {
     response.status(202).json({ id: job.id, kind: job.kind, status: job.status });
   };
 
-  app.post('/api/crawl', (request: Request, response: Response) => {
-    if (!rateLimitOrReply(limiter, request, response)) return;
-    const parsed = crawlRequest.safeParse(request.body);
-    if (!parsed.success) {
-      throw new ScrapeError('INVALID_REQUEST', describeIssues(parsed.error));
-    }
-    const { url, ...rest } = parsed.data;
-    const options: CrawlOptions = rest;
+  app.post('/api/crawl', async (request: Request, response: Response, next: NextFunction) => {
     try {
-      new URL(url);
-    } catch {
-      throw new ScrapeError(
-        'INVALID_URL',
-        'That does not parse as a URL. Send a full web address, for example https://example.com/.',
-      );
+      if (!rateLimitOrReply(limiter, request, response)) return;
+      const parsed = crawlRequest.safeParse(request.body);
+      if (!parsed.success) {
+        throw new ScrapeError('INVALID_REQUEST', describeIssues(parsed.error));
+      }
+      const { url, webhook, ...rest } = parsed.data;
+      const options: CrawlOptions = rest;
+      try {
+        new URL(url);
+      } catch {
+        throw new ScrapeError(
+          'INVALID_URL',
+          'That does not parse as a URL. Send a full web address, for example https://example.com/.',
+        );
+      }
+      if (webhook) await webhooks.assertRegistrable(webhook.url);
+      startJob('crawl', request, response, url, async (job) => {
+        await runCrawl(job, service, config, url, options);
+      }, webhook);
+    } catch (error) {
+      next(error);
     }
-    startJob('crawl', request, response, url, async (job) => {
-      await runCrawl(job, service, config, url, options);
-    });
   });
   app.all('/api/crawl', (request: Request, response: Response) =>
     methodNotAllowed(request, response, 'POST', 'Send a JSON body with a url field to start a crawl.'),
   );
 
-  app.post('/api/batch', (request: Request, response: Response) => {
-    if (!rateLimitOrReply(limiter, request, response)) return;
-    const parsed = batchRequest.safeParse(request.body);
-    if (!parsed.success) {
-      throw new ScrapeError('INVALID_REQUEST', describeIssues(parsed.error));
+  app.post('/api/batch', async (request: Request, response: Response, next: NextFunction) => {
+    try {
+      if (!rateLimitOrReply(limiter, request, response)) return;
+      const parsed = batchRequest.safeParse(request.body);
+      if (!parsed.success) {
+        throw new ScrapeError('INVALID_REQUEST', describeIssues(parsed.error));
+      }
+      const { urls, budget, webhook } = parsed.data;
+      if (webhook) await webhooks.assertRegistrable(webhook.url);
+      startJob('batch', request, response, urls[0], async (job) => {
+        await runBatch(job, service, urls, budget);
+      }, webhook);
+    } catch (error) {
+      next(error);
     }
-    const { urls, budget } = parsed.data;
-    startJob('batch', request, response, urls[0], async (job) => {
-      await runBatch(job, service, urls, budget);
-    });
   });
   app.all('/api/batch', (request: Request, response: Response) =>
     methodNotAllowed(request, response, 'POST', 'Send a JSON body with a urls list to start a batch.'),
@@ -205,6 +238,50 @@ export function registerJobRoutes(app: Express, deps: JobRoutesDeps): void {
         ...(job.note ? { note: job.note } : {}),
         ...(job.budgetReached ? { budgetReached: job.budgetReached } : {}),
         ...(job.tokensSpent !== undefined ? { tokensSpent: job.tokensSpent } : {}),
+        ...(job.webhook ? { webhook: { url: job.webhook.url } } : {}),
+        ...(job.deliveries.length > 0 ? { deliveries: job.deliveries } : {}),
+      });
+    });
+    // Streams the job's results as newline delimited JSON while it
+    // runs: one line per finished page or failure, in the order they
+    // completed, and a final summary line when the job ends. The
+    // connection is the subscription; when the caller goes away the
+    // polling stops with it.
+    app.get(`/api/${kind}/:id/stream`, (request: Request, response: Response) => {
+      const job = store.get(String(request.params.id ?? ''), kind);
+      if (!job) {
+        jobNotFound(response, kind);
+        return;
+      }
+      response.status(200);
+      response.setHeader('Content-Type', 'application/x-ndjson');
+      response.setHeader('Cache-Control', 'no-store');
+      response.flushHeaders();
+      let sentPages = 0;
+      let sentFailures = 0;
+      let closed = false;
+      const timer = setInterval(() => {
+        if (closed) return;
+        while (sentPages < job.pages.length) {
+          const page = job.pages[sentPages];
+          sentPages += 1;
+          response.write(`${JSON.stringify({ type: 'page', page })}\n`);
+        }
+        while (sentFailures < job.failures.length) {
+          const failure = job.failures[sentFailures];
+          sentFailures += 1;
+          response.write(`${JSON.stringify({ type: 'failure', failure })}\n`);
+        }
+        if (job.status === 'done' || job.status === 'failed' || job.status === 'cancelled') {
+          response.write(`${JSON.stringify({ type: 'summary', summary: summarizeJob(job) })}\n`);
+          clearInterval(timer);
+          response.end();
+        }
+      }, 100);
+      timer.unref();
+      request.on('close', () => {
+        closed = true;
+        clearInterval(timer);
       });
     });
     app.delete(`/api/${kind}/:id`, (request: Request, response: Response) => {
@@ -221,6 +298,9 @@ export function registerJobRoutes(app: Express, deps: JobRoutesDeps): void {
       });
       response.json(summarizeJob(job));
     });
+    app.all(`/api/${kind}/:id/stream`, (request: Request, response: Response) =>
+      methodNotAllowed(request, response, 'GET', ''),
+    );
     app.all(`/api/${kind}/:id`, (request: Request, response: Response) =>
       methodNotAllowed(request, response, 'GET, DELETE', ''),
     );

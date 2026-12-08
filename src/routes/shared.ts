@@ -41,6 +41,18 @@ export function sendError(
   });
 }
 
+export function sendTooMany(
+  response: Response,
+  retryAfterSeconds: number,
+  message: string,
+  code = 'RATE_LIMITED',
+): void {
+  response
+    .status(429)
+    .setHeader('Retry-After', String(retryAfterSeconds))
+    .json({ error: { code, message, requestId: requestIdOf(response) } });
+}
+
 export function methodNotAllowed(
   request: Request,
   response: Response,
