@@ -34,7 +34,10 @@ RUN apt-get update \
 RUN python3 -m venv /opt/venv \
   && /opt/venv/bin/pip install --no-cache-dir "playwright==1.65.3"
 
-RUN /opt/venv/bin/playwright install chromium
+# The install runs the Playwright driver through the image's own Node
+# (PLAYWRIGHT_NODEJS_PATH) instead of the Node binary bundled with the
+# Python package.
+RUN PLAYWRIGHT_NODEJS_PATH=/usr/local/bin/node /opt/venv/bin/playwright install chromium
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
