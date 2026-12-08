@@ -1,7 +1,11 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { loadConfig } from '../src/config.js';
 import { runCrawl } from '../src/crawl/crawler.js';
+import { RecipeStore } from '../src/extract/recipes.js';
+import { parseExtractionSchema } from '../src/extract/schema.js';
+import { ExtractService } from '../src/extract/service.js';
 import { JobStore } from '../src/jobs/store.js';
 import { runBatch } from '../src/jobs/work.js';
 import { MapService } from '../src/map/siteMap.js';
@@ -130,6 +134,66 @@ async function main(): Promise<void> {
     ...batchJob.failures.map((f) => `- failed: ${f.url}: ${f.code}: ${f.error}`),
   ];
 
+  // Extract: the deterministic engine against two real pages, with a
+  // small schema a caller might plausibly ask for.
+  console.log('extracting from two pages');
+  const extractDir = await mkdtemp(path.join(tmpdir(), 'pageglean-live-extract-'));
+  const extractService = new ExtractService(config, service, null, new RecipeStore(extractDir));
+  const pageSchema = parseExtractionSchema({
+    type: 'object',
+    fields: {
+      title: { type: 'string' },
+      description: { type: 'string' },
+    },
+  });
+  const extractLines: string[] = [];
+  for (const url of [
+    'https://developer.mozilla.org/en-US/docs/Web/JavaScript',
+    'https://www.rfc-editor.org/rfc/rfc9110.html',
+  ]) {
+    try {
+      const result = await extractService.extractFromUrl(url, pageSchema);
+      const found = Object.entries(result.fieldSources)
+        .map(([field, source]) => `${field} from ${source}`)
+        .join(', ');
+      extractLines.push(
+        `- ${url}: quality ${result.qualityScore ?? 'unknown'}; ${found || 'no fields found'}; missing: ${result.missing.join(', ') || 'none'}`,
+      );
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      extractLines.push(`- ${url}: failed: ${detail}`);
+    }
+  }
+
+  // Compare: the same schema across two documentation sites.
+  console.log('comparing two pages');
+  let compareLines: string[];
+  try {
+    const comparison = await extractService.compare(
+      [
+        'https://developer.mozilla.org/en-US/docs/Web/JavaScript',
+        'https://nodejs.org/en/learn/getting-started/introduction-to-nodejs',
+      ],
+      pageSchema,
+    );
+    compareLines = comparison.rows.map((row) => {
+      const cells = row.values
+        .map((value, index) => {
+          if (value === null || value === undefined) return 'not found';
+          const text = String(value);
+          return `${text.length > 60 ? `${text.slice(0, 57)}...` : text} (${row.fieldSources[index] ?? 'not found'})`;
+        })
+        .join(' | ');
+      return `- ${row.field}: ${cells}`;
+    });
+    compareLines.push(
+      `- Quality scores: ${comparison.sources.map((source) => `${source.url} ${source.qualityScore ?? 'failed'}`).join('; ')}`,
+    );
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    compareLines = [`- failed: ${detail}`];
+  }
+
   const date = new Date().toISOString().slice(0, 10);
   const lines: string[] = [
     '# Live scrape results',
@@ -156,6 +220,14 @@ async function main(): Promise<void> {
     '## Batch of three pages',
     '',
     ...batchLines,
+    '',
+    '## Extract with a title and description schema',
+    '',
+    ...extractLines,
+    '',
+    '## Compare MDN and Node.js learn pages on the same schema',
+    '',
+    ...compareLines,
     '',
     'Notes:',
     '',

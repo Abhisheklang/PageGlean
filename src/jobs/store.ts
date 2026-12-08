@@ -19,6 +19,9 @@ export interface JobPage {
   title: string | null;
   markdown: string;
   snapshotId?: string;
+  // Set on crawl pages when the crawl was given a goal: the page's
+  // relevance score for that goal, from 0 to 1.
+  relevanceScore?: number;
 }
 
 export interface JobFailure {
@@ -45,6 +48,13 @@ export interface Job {
   // Set when the job stopped early for a reason worth telling the caller,
   // for example the page limit or a cancellation.
   note?: string;
+  // Set when a budget cap stopped the job: which cap it was
+  // ('maxPages', 'maxTokens' or 'maxDurationMs'). The job still ends as
+  // done, with the partial results it gathered kept.
+  budgetReached?: string;
+  // Estimated tokens of markdown the job has produced so far, counted
+  // against a maxTokens budget.
+  tokensSpent?: number;
   cancelRequested: boolean;
 }
 
@@ -63,6 +73,8 @@ export interface JobSummary {
     failed: number;
   };
   note?: string;
+  budgetReached?: string;
+  tokensSpent?: number;
 }
 
 function toIso(ms: number | null): string | null {
@@ -85,6 +97,8 @@ export function summarizeJob(job: Job): JobSummary {
       failed: job.failures.length,
     },
     ...(job.note ? { note: job.note } : {}),
+    ...(job.budgetReached ? { budgetReached: job.budgetReached } : {}),
+    ...(job.tokensSpent !== undefined ? { tokensSpent: job.tokensSpent } : {}),
   };
 }
 

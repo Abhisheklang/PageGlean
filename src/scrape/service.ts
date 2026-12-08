@@ -1,11 +1,12 @@
 import type { AppConfig } from '../config.js';
-import { extractContent, type ExtractedContent } from '../clean/convert.js';
+import { collectLinkAnchors, extractContent, type ExtractedContent } from '../clean/convert.js';
 import { estimateTokens } from '../clean/tokens.js';
 import { ScrapeError } from '../guard/errors.js';
-import { fetchGuarded } from '../net/httpClient.js';
+import { fetchGuarded, type FetchTrace } from '../net/httpClient.js';
 import { HostLimiter } from '../net/hostLimiter.js';
 import { RobotsCache } from '../net/robots.js';
-import { renderWithBrowser } from '../render/browserEngine.js';
+import type { ActionResult, BrowserAction } from '../render/actions.js';
+import { renderWithBrowser, type BrowserRequestRecord } from '../render/browserEngine.js';
 import type { SnapshotStore } from '../snapshots/store.js';
 
 export interface QualityReport {
@@ -13,6 +14,35 @@ export interface QualityReport {
   textLength: number;
   linkDensity: number;
   escalatedToBrowser: boolean;
+}
+
+export interface NetworkLogEntry {
+  host: string;
+  reason: 'page' | 'redirect' | 'robots' | 'subresource';
+  decision: 'allowed' | 'blocked';
+  count?: number;
+}
+
+export interface CitationSource {
+  index: number;
+  url: string;
+  title: string | null;
+  fetchedAt: string;
+  snapshotId?: string;
+}
+
+export interface ScrapeOptions {
+  // Browser actions to perform before the page is read. Giving any
+  // action (or asking for a screenshot) makes the scrape run in the
+  // browser instead of starting with a plain fetch.
+  actions?: BrowserAction[];
+  includeScreenshot?: boolean;
+  // Privacy mode: the result carries a network log of every host the
+  // scrape contacted and the guard's decision for each contact.
+  privacyMode?: boolean;
+  // 'citations' annotates the markdown's headings with a source number
+  // and adds the sources list described by CitationSource.
+  format?: 'citations';
 }
 
 export interface ScrapeResult {
@@ -35,7 +65,24 @@ export interface ScrapeResult {
   // Set when the snapshot archive stored this scrape. Absent when the
   // archive is disabled or full.
   snapshotId?: string;
+  // Set when a screenshot was asked for and came back under the size
+  // cap: the PNG of the visible viewport, base64 encoded, and its size.
+  screenshot?: string;
+  screenshotBytes?: number;
+  // One entry per browser action, in order, when actions were given.
+  actionResults?: ActionResult[];
+  // Set in privacy mode: every host contacted, why, and the guard's
+  // decision. See the README's privacy mode section for what the log
+  // can and cannot see.
+  networkLog?: NetworkLogEntry[];
+  // Set when the citations format was asked for.
+  sources?: CitationSource[];
 }
+
+// The largest screenshot a scrape returns. A bigger capture is left out
+// with a warning rather than inflating every response that asked for
+// one.
+const MAX_SCREENSHOT_BYTES = 2 * 1024 * 1024;
 
 // The score is a rough guide built from the two measurements under it:
 // longer extracted text reads as a fuller page, and a high share of link
@@ -46,6 +93,53 @@ export function qualityScore(textLength: number, linkDensity: number): number {
   const densityPart = 1 - Math.min(1, linkDensity) * 0.6;
   const score = Math.round(100 * lengthPart * densityPart);
   return Math.max(0, Math.min(100, score));
+}
+
+function hostOf(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).host;
+  } catch {
+    return 'unparseable';
+  }
+}
+
+// Folds the browser's request records into network log entries: one
+// entry for the page load itself (in browser-led scrapes, where no
+// plain fetch happened) and one per host and decision for the
+// subresources, counted.
+function browserLogEntries(
+  requests: BrowserRequestRecord[],
+  finalUrl: string,
+  includePageEntry: boolean,
+): NetworkLogEntry[] {
+  const entries: NetworkLogEntry[] = [];
+  if (includePageEntry) {
+    entries.push({ host: hostOf(finalUrl), reason: 'page', decision: 'allowed' });
+  }
+  const grouped = new Map<string, NetworkLogEntry>();
+  for (const request of requests) {
+    if (request.resourceType === 'document') continue;
+    const key = `${hostOf(request.url)}|${request.decision}`;
+    const existing = grouped.get(key);
+    if (existing) {
+      existing.count = (existing.count ?? 1) + 1;
+    } else {
+      grouped.set(key, {
+        host: hostOf(request.url),
+        reason: 'subresource',
+        decision: request.decision,
+        count: 1,
+      });
+    }
+  }
+  entries.push(...grouped.values());
+  return entries;
+}
+
+export interface ScrapeInternal {
+  result: ScrapeResult;
+  html: string;
+  linkAnchors: Map<string, string>;
 }
 
 export class ScrapeService {
@@ -60,7 +154,14 @@ export class ScrapeService {
     this.limiter = new HostLimiter(config.hostMinIntervalMs);
   }
 
-  async scrape(rawUrl: string): Promise<ScrapeResult> {
+  async scrape(rawUrl: string, options: ScrapeOptions = {}): Promise<ScrapeResult> {
+    return (await this.scrapeInternal(rawUrl, options)).result;
+  }
+
+  // The scrape itself, with the raw HTML and the link anchor texts kept
+  // alongside the public result. Extraction and the crawler build on
+  // this; the API serves only the result.
+  async scrapeInternal(rawUrl: string, options: ScrapeOptions = {}): Promise<ScrapeInternal> {
     const startedAt = Date.now();
     const warnings: string[] = [];
 
@@ -74,49 +175,132 @@ export class ScrapeService {
       );
     }
 
-    await this.robots.assertAllowed(startUrl);
+    const networkLog: NetworkLogEntry[] = [];
+    const fetchTrace: FetchTrace | undefined = options.privacyMode
+      ? (entry) => {
+          networkLog.push({
+            host: hostOf(entry.url),
+            reason: entry.hop === 0 ? 'page' : 'redirect',
+            decision: entry.decision,
+          });
+        }
+      : undefined;
+    const robotsTrace: FetchTrace | undefined = options.privacyMode
+      ? (entry) => {
+          networkLog.push({ host: hostOf(entry.url), reason: 'robots', decision: entry.decision });
+        }
+      : undefined;
+
+    await this.robots.assertAllowed(startUrl, robotsTrace);
     await this.limiter.wait(startUrl.hostname);
 
-    const fetched = await fetchGuarded(startUrl.toString(), this.config);
-    let extracted: ExtractedContent = extractContent(fetched.body, fetched.finalUrl);
+    let extracted: ExtractedContent | null = null;
     let engine: 'fetch' | 'browser' = 'fetch';
-    let finalUrl = fetched.finalUrl;
-    let status = fetched.status;
-    let rawHtml = fetched.body;
+    let finalUrl = startUrl.toString();
+    let status = 0;
+    let rawHtml = '';
     let escalated = false;
+    let screenshot: string | undefined;
+    let screenshotBytes: number | undefined;
+    let actionResults: ActionResult[] | undefined;
 
-    // An error response (a 404 page, say) is reported as it stands.
-    // Rendering it in a browser would only dress the error page up, and
-    // the caller needs the real status more than a prettier error body.
-    if (extracted.textLength < this.config.minTextChars && status < 400) {
+    const wantsBrowser =
+      (options.actions !== undefined && options.actions.length > 0) ||
+      options.includeScreenshot === true;
+
+    if (wantsBrowser) {
       try {
-        const rendered = await renderWithBrowser(fetched.finalUrl, this.config);
-        const renderedExtract = extractContent(rendered.html, rendered.finalUrl);
-        if (renderedExtract.textLength > extracted.textLength) {
-          extracted = renderedExtract;
-          rawHtml = rendered.html;
-        }
+        const rendered = await renderWithBrowser(startUrl.toString(), this.config, {
+          actions: options.actions,
+          screenshot: options.includeScreenshot === true,
+          collectRequests: options.privacyMode === true,
+        });
+        extracted = extractContent(rendered.html, rendered.finalUrl);
         engine = 'browser';
-        escalated = true;
         finalUrl = rendered.finalUrl;
         status = rendered.status;
+        rawHtml = rendered.html;
+        actionResults = rendered.actionResults;
+        if (rendered.actionResults) {
+          for (const action of rendered.actionResults) {
+            if (!action.ok) {
+              warnings.push(
+                `A browser action did not complete: ${action.type}${action.error ? ` (${action.error})` : ''}. The page was read as it stood after the actions that did run.`,
+              );
+            }
+          }
+        }
+        if (options.includeScreenshot === true) {
+          if (typeof rendered.screenshot === 'string') {
+            const bytes = Buffer.from(rendered.screenshot, 'base64').length;
+            if (bytes <= MAX_SCREENSHOT_BYTES) {
+              screenshot = rendered.screenshot;
+              screenshotBytes = bytes;
+            } else {
+              warnings.push(
+                'The screenshot was larger than the 2 MB limit for a scrape result, so it was left out.',
+              );
+            }
+          } else {
+            warnings.push('The browser did not return a screenshot for this page.');
+          }
+        }
+        if (options.privacyMode && rendered.requests) {
+          networkLog.push(...browserLogEntries(rendered.requests, rendered.finalUrl, true));
+        }
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
         warnings.push(
-          `The plain fetch returned only ${extracted.textLength} characters of text, and the browser render failed, so the result below may be incomplete. Renderer said: ${detail}`,
+          `The browser run asked for by this scrape failed, so the page was read with a plain fetch instead. Renderer said: ${detail}`,
         );
+        extracted = null;
       }
     }
 
+    if (!extracted) {
+      const fetched = await fetchGuarded(startUrl.toString(), this.config, process.env, fetchTrace);
+      extracted = extractContent(fetched.body, fetched.finalUrl);
+      engine = 'fetch';
+      finalUrl = fetched.finalUrl;
+      status = fetched.status;
+      rawHtml = fetched.body;
+
+      // An error response (a 404 page, say) is reported as it stands.
+      // Rendering it in a browser would only dress the error page up, and
+      // the caller needs the real status more than a prettier error body.
+      if (extracted.textLength < this.config.minTextChars && status < 400) {
+        try {
+          const rendered = await renderWithBrowser(fetched.finalUrl, this.config, {
+            collectRequests: options.privacyMode === true,
+          });
+          const renderedExtract = extractContent(rendered.html, rendered.finalUrl);
+          if (renderedExtract.textLength > extracted.textLength) {
+            extracted = renderedExtract;
+            rawHtml = rendered.html;
+          }
+          engine = 'browser';
+          escalated = true;
+          finalUrl = rendered.finalUrl;
+          status = rendered.status;
+          if (options.privacyMode && rendered.requests) {
+            networkLog.push(...browserLogEntries(rendered.requests, rendered.finalUrl, false));
+          }
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error);
+          warnings.push(
+            `The plain fetch returned only ${extracted.textLength} characters of text, and the browser render failed, so the result below may be incomplete. Renderer said: ${detail}`,
+          );
+        }
+      }
+    }
+
+    const content: ExtractedContent = extracted;
     const rawTokens = estimateTokens(rawHtml);
-    const markdownTokens = estimateTokens(extracted.markdown);
-    const savedPercent =
-      rawTokens > 0 ? Math.round((1 - markdownTokens / rawTokens) * 1000) / 10 : 0;
 
     const quality = {
-      score: qualityScore(extracted.textLength, extracted.linkDensity),
-      textLength: extracted.textLength,
-      linkDensity: extracted.linkDensity,
+      score: qualityScore(content.textLength, content.linkDensity),
+      textLength: content.textLength,
+      linkDensity: content.linkDensity,
       escalatedToBrowser: escalated,
     };
 
@@ -124,6 +308,7 @@ export class ScrapeService {
     // attached. Archiving never fails a scrape: a full or unwritable
     // archive becomes a warning on the result instead.
     let snapshotId: string | undefined;
+    let fetchedAt = new Date(startedAt).toISOString();
     if (this.snapshots) {
       try {
         const saved = await this.snapshots.save({
@@ -133,10 +318,11 @@ export class ScrapeService {
           engine,
           qualityScore: quality.score,
           html: rawHtml,
-          markdown: extracted.markdown,
+          markdown: content.markdown,
         });
         if (saved) {
           snapshotId = saved.id;
+          fetchedAt = saved.fetchedAt;
         } else {
           warnings.push(
             'This scrape was not saved to the snapshot archive because the archive reached its size limit. The README section on the snapshot archive says how to clear it.',
@@ -147,24 +333,52 @@ export class ScrapeService {
       }
     }
 
-    return {
+    let markdown = content.markdown;
+    let sources: CitationSource[] | undefined;
+    if (options.format === 'citations') {
+      markdown = markdown
+        .split('\n')
+        .map((line) => (/^#{1,6}\s/.test(line) ? `${line} [1]` : line))
+        .join('\n');
+      sources = [
+        {
+          index: 1,
+          url: finalUrl,
+          title: content.title,
+          fetchedAt,
+          ...(snapshotId ? { snapshotId } : {}),
+        },
+      ];
+    }
+
+    // The token receipt measures the markdown actually returned, so it
+    // is counted again after any citation markers were appended.
+    const finalMarkdownTokens = estimateTokens(markdown);
+    const result: ScrapeResult = {
       url: rawUrl,
       finalUrl,
       status,
-      title: extracted.title,
-      description: extracted.description,
-      markdown: extracted.markdown,
-      links: extracted.links,
+      title: content.title,
+      description: content.description,
+      markdown,
+      links: content.links,
       engine,
       quality,
       tokens: {
         rawHtml: rawTokens,
-        markdown: markdownTokens,
-        savedPercent,
+        markdown: finalMarkdownTokens,
+        savedPercent:
+          rawTokens > 0 ? Math.round((1 - finalMarkdownTokens / rawTokens) * 1000) / 10 : 0,
       },
       fetchTimeMs: Date.now() - startedAt,
       warnings,
       ...(snapshotId ? { snapshotId } : {}),
+      ...(screenshot ? { screenshot, screenshotBytes } : {}),
+      ...(actionResults ? { actionResults } : {}),
+      ...(options.privacyMode ? { networkLog } : {}),
+      ...(sources ? { sources } : {}),
     };
+
+    return { result, html: rawHtml, linkAnchors: collectLinkAnchors(rawHtml, finalUrl) };
   }
 }
