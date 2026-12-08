@@ -774,6 +774,16 @@
     main { padding: 20px 16px 56px; }
     .tour { right: 12px; bottom: 12px; left: 12px; width: auto; }
   }
+  /* Below this width the phone nav strip always overflows and
+     scrolls; the fade at its right edge makes the cut item read as
+     "more this way" instead of a hard mid-word clip. Wider than
+     this, every item fits and no fade is applied. */
+  @media (max-width: 720px) {
+    .sidebar-nav {
+      -webkit-mask-image: linear-gradient(to right, black calc(100% - 30px), transparent);
+      mask-image: linear-gradient(to right, black calc(100% - 30px), transparent);
+    }
+  }
   @media (max-width: 640px) {
     .tabs { display: flex; }
     .tabs button { padding: 6px 12px; }

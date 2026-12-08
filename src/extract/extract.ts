@@ -160,7 +160,7 @@ function buildKeyIndex(roots: Record<string, unknown>[]): Map<string, unknown[]>
   return index;
 }
 
-function microdataValue($: Api, element: El): unknown {
+function microdataValue(element: El): unknown {
   const content = element.attr('content');
   if (content !== undefined) return content;
   const tag = (element.prop('tagName') as string | undefined)?.toLowerCase() ?? '';
@@ -190,7 +190,7 @@ export function collectMicrodata($: Api): Record<string, unknown>[] {
         // its own item by the outer loop.
         return;
       }
-      item[name] = microdataValue($, $prop);
+      item[name] = microdataValue($prop);
     });
     const type = $scope.attr('itemtype');
     if (type) item['@type'] = type.split('/').pop() ?? type;
@@ -225,7 +225,7 @@ function fromMeta(meta: Map<string, string>, name: string, spec: FieldSpec): unk
   const candidates: string[] = [];
   for (const alias of META_ALIASES[wanted] ?? []) candidates.push(alias);
   candidates.push(name);
-  for (const [key, content] of meta) {
+  for (const key of meta.keys()) {
     const segments = key.split(':');
     const last = segments[segments.length - 1] ?? '';
     if (normKey(last) === wanted || normKey(key) === wanted) candidates.push(key);
@@ -471,7 +471,7 @@ function fromStructured(index: Map<string, unknown[]>, name: string, spec: Field
   return undefined;
 }
 
-function fromTable(tables: TableData, name: string, spec: FieldSpec, outcome: ExtractionOutcome): unknown {
+function fromTable(tables: TableData, name: string, spec: FieldSpec): unknown {
   const wanted = normKey(name);
   if (spec.type === 'array') {
     const column = tables.columns.get(wanted);
@@ -571,7 +571,7 @@ function fillLeaf(
     {
       source: 'table',
       run: () => {
-        const value = fromTable(sources.tables, name, spec, outcome);
+        const value = fromTable(sources.tables, name, spec);
         if (value !== undefined) {
           const element = tableElement(sources.tables, name, spec);
           if (element) outcome.selectors[path] = selectorFor(sources.$, element);
