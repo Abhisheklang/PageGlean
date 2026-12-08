@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="brand/logo-mark-dark.svg">
+  <img src="brand/logo-mark.svg" alt="The PageGlean mark: a page with a folded corner and a grain stalk inside it" width="72" height="72">
+</picture>
+
 # PageGlean
 
 PageGlean is a web scraping tool that turns web pages into clean markdown and structured data for people building with LLMs.
