@@ -134,6 +134,8 @@ const ROUTE_SCOPES: Array<{ pattern: RegExp; scope: KeyScope }> = [
   { pattern: /^\/api\/entities$/, scope: 'extract' },
   { pattern: /^\/api\/ask$/, scope: 'scrape' },
   { pattern: /^\/api\/recipes(\/.*)?$/, scope: 'extract' },
+  { pattern: /^\/api\/pick(\/.*)?$/, scope: 'extract' },
+  { pattern: /^\/api\/export(\/.*)?$/, scope: 'scrape' },
   { pattern: /^\/api\/crawl(\/.*)?$/, scope: 'crawl' },
   { pattern: /^\/api\/batch(\/.*)?$/, scope: 'batch' },
   { pattern: /^\/api\/map$/, scope: 'map' },

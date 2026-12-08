@@ -19,6 +19,12 @@ export class TranscriptionError extends Error {}
 export const TRANSCRIBE_NOT_CONFIGURED_MESSAGE =
   'This address serves a media file, not a page, and no transcription provider is configured on this server. Set PAGEGLEAN_TRANSCRIBE_BASE_URL, PAGEGLEAN_TRANSCRIBE_API_KEY and PAGEGLEAN_TRANSCRIBE_MODEL to transcribe media files, or scrape a page address instead.';
 
+// The same missing-settings message for the embedded case: the page
+// itself was read as normal, only its embedded media went
+// untranscribed, and the warning says exactly that.
+export const EMBEDDED_TRANSCRIBE_NOT_CONFIGURED_MESSAGE =
+  'The page embeds audio or video files, and no transcription provider is configured on this server, so they were not transcribed. Set PAGEGLEAN_TRANSCRIBE_BASE_URL, PAGEGLEAN_TRANSCRIBE_API_KEY and PAGEGLEAN_TRANSCRIBE_MODEL to transcribe embedded media.';
+
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 
 export function transcriptionConfigured(config: AppConfig): boolean {

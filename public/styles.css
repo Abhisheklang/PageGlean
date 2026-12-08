@@ -24,6 +24,17 @@
     margin: 0 0 8px;
     letter-spacing: 0.01em;
   }
+  .brand-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .brand-row h1 {
+    margin: 0 0 8px;
+  }
+  .brand-mark {
+    display: block;
+  }
   .lede {
     color: var(--muted);
     font-size: 1.05rem;
@@ -230,6 +241,34 @@
   .schema-builder-row .field { flex: 1 1 180px; }
   .schema-builder-row .field-type { flex: 0 1 190px; }
   .schema-builder-row button { flex: 0 0 auto; }
+  .result-panes { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .result-panes h3 { margin: 14px 0 6px; font-size: 1rem; }
+  @media (max-width: 900px) { .result-panes { grid-template-columns: 1fr; } }
+  .actions-editor { flex: 1 1 100%; border-top: 1px solid var(--line); padding-top: 16px; }
+  .action-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: end;
+    border-bottom: 1px solid var(--line);
+    padding: 10px 0 14px;
+  }
+  .action-row .field { flex: 1 1 160px; }
+  .action-row button { flex: 0 0 auto; }
+  .pick-mode { flex: 1 1 100%; border-top: 1px solid var(--line); padding-top: 16px; }
+  #pick-frame {
+    width: 100%;
+    height: 480px;
+    border: 1px solid var(--line);
+    background: #ffffff;
+    margin: 12px 0;
+  }
+  .pick-list {
+    margin: 8px 0;
+    padding-left: 20px;
+    font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+    font-size: 0.86rem;
+  }
   #playground-tools .field { margin-bottom: 14px; }
   #playground-tools button { margin: 0 8px 14px 0; }
   #snippet-output,

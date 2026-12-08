@@ -90,6 +90,15 @@ export interface AppConfig {
   // The OpenAI-compatible transcription endpoint for media files, or
   // null when the operator has not configured one.
   transcription: TranscriptionSettings | null;
+  // The most embedded audio or video files one scrape transcribes
+  // when asked to (PAGEGLEAN_TRANSCRIBE_MAX_EMBEDDED, default 3).
+  // Bounds the provider calls and the fetch work one page can cause.
+  transcribeMaxEmbedded: number;
+  // The path of a Quarry pages.jsonl file the export endpoint appends
+  // to, when the operator points it at a Quarry checkout's data file
+  // (PAGEGLEAN_QUARRY_PAGES_PATH). Null when unset: the export then
+  // only returns the records, and the operator files them by hand.
+  quarryPagesPath: string | null;
 }
 
 function readInt(
@@ -159,10 +168,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   // every provider feature: all three set, or none. A partial setup is
   // a startup error naming what is missing, because a provider that is
   // half configured would otherwise fail later, per request, in ways
-  // that look like the provider's fault.
+  // that look like the provider's fault. When a preset supplies
+  // defaults (the Ollama preset below), the defaults fill whatever the
+  // operator left unset instead of erroring: naming a preset is itself
+  // a complete instruction.
   const readProvider = (
     label: string,
     names: { baseUrl: string; apiKey: string; model: string },
+    defaults?: EmbeddingsSettings,
   ): EmbeddingsSettings | null => {
     const parts: Array<[string, string | null]> = [
       [names.baseUrl, readOptionalString(env, names.baseUrl)],
@@ -177,6 +190,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
         model: parts[2]?.[1] as string,
       };
     }
+    if (defaults) {
+      return {
+        baseUrl: parts[0]?.[1] ?? defaults.baseUrl,
+        apiKey: parts[1]?.[1] ?? defaults.apiKey,
+        model: parts[2]?.[1] ?? defaults.model,
+      };
+    }
     if (missing.length < 3) {
       throw new ConfigError(
         `The ${label} settings are incomplete: ${missing.map(([name]) => name).join(', ')} ${missing.length === 1 ? 'is' : 'are'} not set. Set all three of ${names.baseUrl}, ${names.apiKey} and ${names.model}, or remove all three to leave ${label} off.`,
@@ -185,16 +205,46 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     return null;
   };
 
-  const embeddings = readProvider('embeddings', {
-    baseUrl: 'PAGEGLEAN_EMBEDDINGS_BASE_URL',
-    apiKey: 'PAGEGLEAN_EMBEDDINGS_API_KEY',
-    model: 'PAGEGLEAN_EMBEDDINGS_MODEL',
-  });
-  const llm = readProvider('language model', {
-    baseUrl: 'PAGEGLEAN_LLM_BASE_URL',
-    apiKey: 'PAGEGLEAN_LLM_API_KEY',
-    model: 'PAGEGLEAN_LLM_MODEL',
-  });
+  // The one named provider preset. PAGEGLEAN_LLM_PROVIDER=ollama
+  // points the language model and embeddings layers at a local Ollama
+  // server's OpenAI-compatible endpoint, with the model names the
+  // DeskDora pattern uses; every part can still be overridden by its
+  // own variable, and the key is optional because a local Ollama
+  // server does not check one (the placeholder below is sent as the
+  // Bearer value the endpoint shape expects and is ignored there).
+  const providerPreset = readOptionalString(env, 'PAGEGLEAN_LLM_PROVIDER');
+  if (providerPreset !== null && providerPreset !== 'ollama') {
+    throw new ConfigError(
+      `PAGEGLEAN_LLM_PROVIDER must be ollama, the one preset PageGlean ships, or unset. Got "${providerPreset}". Set it to ollama to use a local Ollama server, or remove it and set the provider variables directly.`,
+    );
+  }
+  const ollamaDefaults: EmbeddingsSettings | undefined =
+    providerPreset === 'ollama'
+      ? { baseUrl: 'http://127.0.0.1:11434/v1', apiKey: 'ollama', model: 'qwen2.5:1.5b' }
+      : undefined;
+  const ollamaEmbeddingDefaults: EmbeddingsSettings | undefined =
+    providerPreset === 'ollama'
+      ? { baseUrl: 'http://127.0.0.1:11434/v1', apiKey: 'ollama', model: 'nomic-embed-text' }
+      : undefined;
+
+  const embeddings = readProvider(
+    'embeddings',
+    {
+      baseUrl: 'PAGEGLEAN_EMBEDDINGS_BASE_URL',
+      apiKey: 'PAGEGLEAN_EMBEDDINGS_API_KEY',
+      model: 'PAGEGLEAN_EMBEDDINGS_MODEL',
+    },
+    ollamaEmbeddingDefaults,
+  );
+  const llm = readProvider(
+    'language model',
+    {
+      baseUrl: 'PAGEGLEAN_LLM_BASE_URL',
+      apiKey: 'PAGEGLEAN_LLM_API_KEY',
+      model: 'PAGEGLEAN_LLM_MODEL',
+    },
+    ollamaDefaults,
+  );
   const transcription = readProvider('transcription', {
     baseUrl: 'PAGEGLEAN_TRANSCRIBE_BASE_URL',
     apiKey: 'PAGEGLEAN_TRANSCRIBE_API_KEY',
@@ -243,5 +293,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     embeddings,
     llm,
     transcription,
+    transcribeMaxEmbedded: readInt(env, 'PAGEGLEAN_TRANSCRIBE_MAX_EMBEDDED', 3, 1, 10),
+    quarryPagesPath: readOptionalString(env, 'PAGEGLEAN_QUARRY_PAGES_PATH'),
   };
 }

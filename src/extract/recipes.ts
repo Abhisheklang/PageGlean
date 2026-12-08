@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import type { BrowserAction } from '../render/actions.js';
 
 // Per-site extraction recipes: for one host, a CSS selector per schema
 // field. A recipe is saved by a caller, or derived from a successful
@@ -16,6 +17,11 @@ import path from 'node:path';
 export interface Recipe {
   host: string;
   fields: Record<string, string>;
+  // Browser actions saved with the recipe, when the operator recorded
+  // any: an extraction for this host runs them before the page is
+  // read, so a value that only appears after a click or a typed input
+  // can still be extracted. Absent when the recipe carries none.
+  actions?: BrowserAction[];
   createdAt: string;
   updatedAt: string;
   healedCount: number;
@@ -89,13 +95,25 @@ export class RecipeStore {
 
   // Creates or replaces the recipe for a host. Replacing keeps the
   // original creation time and the heal and use counters: it is the
-  // same recipe with new selectors, not a new recipe.
-  async save(host: string, fields: Record<string, string>): Promise<Recipe> {
+  // same recipe with new selectors, not a new recipe. The actions are
+  // replaced only when the caller sends them (an empty list clears
+  // them); a save that says nothing about actions leaves the saved
+  // ones in place, so updating selectors never silently drops the
+  // steps that make the page readable.
+  async save(
+    host: string,
+    fields: Record<string, string>,
+    actions?: BrowserAction[],
+  ): Promise<Recipe> {
     const recipes = await this.load();
     const now = new Date().toISOString();
     const existing = recipes.find((recipe) => recipe.host === host);
     if (existing) {
       existing.fields = { ...fields };
+      if (actions !== undefined) {
+        if (actions.length > 0) existing.actions = [...actions];
+        else delete existing.actions;
+      }
       existing.updatedAt = now;
       await this.persist();
       return existing;
@@ -103,6 +121,7 @@ export class RecipeStore {
     const recipe: Recipe = {
       host,
       fields: { ...fields },
+      ...(actions && actions.length > 0 ? { actions: [...actions] } : {}),
       createdAt: now,
       updatedAt: now,
       healedCount: 0,

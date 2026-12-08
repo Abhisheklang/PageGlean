@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Captures the README screenshots and the playground recording.
+
+Runs the real app (via capture-server.ts) against the test fixture
+site, drives the playground in Chromium at 1280x860, and writes:
+
+  dashboard-keys.png    the Keys tab with one key created
+  scrape-result.png     a finished scrape of the fixture article
+  crawl-view.png        a finished crawl of the fixture site
+  schema-builder.png    the Extract tab's schema builder, with a
+                        finished extraction under it
+  playground-scrape.mp4 and playground-scrape.gif
+                        a recording of one scrape being run
+
+Every capture is of the running application; nothing is mocked up.
+The video comes out of Playwright as a .webm and is converted with
+ffmpeg. Run from the repo root with the workspace Playwright Python:
+
+  PLAYWRIGHT_BROWSERS_PATH=~/workspace/tools/pw-browsers \
+    ~/workspace/tools/pwenv/bin/python docs/screenshots/capture.py
+"""
+
+import json
+import os
+import pathlib
+import signal
+import subprocess
+import time
+
+from playwright.sync_api import sync_playwright
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+OUT = ROOT / "docs" / "screenshots"
+URLS_FILE = pathlib.Path("/tmp/pg-capture-urls.json")
+VIDEO_DIR = pathlib.Path("/tmp/pg-capture-video")
+
+
+def wait_for_urls():
+    for _ in range(100):
+        if URLS_FILE.exists():
+            return json.loads(URLS_FILE.read_text())
+        time.sleep(0.2)
+    raise RuntimeError("the capture server did not start")
+
+
+def poll_text(page, selector, needle, timeout_s=40):
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        if needle in page.locator(selector).inner_text():
+            return
+        page.wait_for_timeout(400)
+    raise RuntimeError(f"timed out waiting for {needle!r} in {selector}")
+
+
+def main():
+    URLS_FILE.unlink(missing_ok=True)
+    server = subprocess.Popen(
+        ["npx", "tsx", "docs/screenshots/capture-server.ts"],
+        cwd=ROOT,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    try:
+        urls = wait_for_urls()
+        app, fixture = urls["app"], urls["fixture"]
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page(viewport={"width": 1280, "height": 860})
+            page.goto(app)
+
+            # The Keys dashboard, signed in, with one key created.
+            page.click("#tab-keys")
+            page.fill("#admin-token-input", "capture-admin")
+            page.click("#signin-submit")
+            page.wait_for_selector("#keys-signed-in:not([hidden])")
+            page.fill("#key-name-input", "Production")
+            page.click("#key-create-submit")
+            poll_text(page, "#keys-output", "Production")
+            page.wait_for_timeout(400)
+            page.screenshot(path=str(OUT / "dashboard-keys.png"), full_page=True)
+            print("wrote dashboard-keys.png")
+
+            # A finished scrape of the fixture article.
+            page.click("#tab-scrape")
+            page.fill("#url-input", fixture + "/article")
+            page.click("#submit-button")
+            poll_text(page, "#output", "Gardens of the North")
+            page.locator("#output").scroll_into_view_if_needed()
+            page.wait_for_timeout(300)
+            page.screenshot(path=str(OUT / "scrape-result.png"))
+            print("wrote scrape-result.png")
+
+            # A finished crawl of the fixture site.
+            page.click("#tab-crawl")
+            page.fill("#crawl-url-input", fixture + "/")
+            page.fill("#crawl-max-pages", "5")
+            page.click("#crawl-submit")
+            poll_text(page, "#crawl-status", "Job done.", timeout_s=60)
+            page.locator("#crawl-output").scroll_into_view_if_needed()
+            page.wait_for_timeout(300)
+            page.screenshot(path=str(OUT / "crawl-view.png"))
+            print("wrote crawl-view.png")
+
+            # The schema builder, with a finished extraction under it.
+            page.click("#tab-extract")
+            page.fill("#extract-url-input", fixture + "/product")
+            # Reduce the builder's starting fields to one row (the
+            # builder keeps at least one field by design), reuse that
+            # row for the first field, and add the second.
+            while page.locator(".schema-field-remove").count() > 1:
+                page.locator(".schema-field-remove").first.click()
+            first = page.locator(".schema-builder-row").nth(0)
+            first.locator(".schema-field-name").fill("title")
+            first.locator(".schema-field-type").select_option("string")
+            page.click("#schema-add-field")
+            second = page.locator(".schema-builder-row").nth(1)
+            second.locator(".schema-field-name").fill("price")
+            second.locator(".schema-field-type").select_option("number")
+            page.click("#extract-submit")
+            poll_text(page, "#extract-output", "129.95")
+            page.locator("#extract-form").scroll_into_view_if_needed()
+            page.wait_for_timeout(300)
+            page.screenshot(path=str(OUT / "schema-builder.png"))
+            print("wrote schema-builder.png")
+
+            # The recording: one scrape, run at reading pace.
+            VIDEO_DIR.mkdir(parents=True, exist_ok=True)
+            context = browser.new_context(
+                viewport={"width": 1280, "height": 800},
+                record_video_dir=str(VIDEO_DIR),
+                record_video_size={"width": 1280, "height": 800},
+            )
+            video_page = context.new_page()
+            video_page.goto(app)
+            video_page.wait_for_timeout(800)
+            video_page.type("#url-input", fixture + "/article", delay=45)
+            video_page.wait_for_timeout(400)
+            video_page.click("#submit-button")
+            poll_text(video_page, "#output", "Gardens of the North")
+            video_page.wait_for_timeout(1800)
+            context.close()
+            browser.close()
+
+        webm = next(VIDEO_DIR.glob("*.webm"))
+        mp4 = OUT / "playground-scrape.mp4"
+        gif = OUT / "playground-scrape.gif"
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", str(webm), "-movflags", "+faststart",
+             "-pix_fmt", "yuv420p", str(mp4)],
+            check=True, capture_output=True,
+        )
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", str(webm), "-vf",
+             "fps=10,scale=900:-1:flags=lanczos,split[s0][s1];"
+             "[s0]palettegen[p];[s1][p]paletteuse",
+             str(gif)],
+            check=True, capture_output=True,
+        )
+        print("wrote playground-scrape.mp4 and playground-scrape.gif")
+    finally:
+        # The whole process group: terminating only the npx wrapper
+        # leaves the tsx child holding the port.
+        os.killpg(server.pid, signal.SIGTERM)
+
+
+if __name__ == "__main__":
+    main()

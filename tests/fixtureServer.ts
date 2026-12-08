@@ -2,13 +2,17 @@ import { createServer, type Server } from 'node:http';
 import {
   ACTIONS_HTML,
   ARTICLE_HTML,
+  EMBED_HTML,
+  EMBED_MANY_HTML,
   GOAL_GARDENS_HTML,
   GOAL_HOME_HTML,
   GOAL_OFFICE_HTML,
   JS_HTML,
+  PICK_PRODUCT_HTML,
   PRODUCT_HTML,
   PRODUCT_HTML_V2,
   ROBOTS_TXT,
+  embedGuardHtml,
   SITE_A_HTML,
   SITE_B_HTML,
   SITE_BLOCKED_HTML,
@@ -206,6 +210,26 @@ export function startFixtureServer(options: FixtureOptions = {}): Promise<Fixtur
     if (path === '/media.wav') {
       response.writeHead(200, { 'content-type': 'audio/wav' });
       response.end(tinyWavBytes());
+      return;
+    }
+    if (path === '/embed') {
+      response.writeHead(200, { 'content-type': 'text/html' });
+      response.end(EMBED_HTML);
+      return;
+    }
+    if (path === '/embed-many') {
+      response.writeHead(200, { 'content-type': 'text/html' });
+      response.end(EMBED_MANY_HTML);
+      return;
+    }
+    if (path === '/embed-guarded') {
+      response.writeHead(200, { 'content-type': 'text/html' });
+      response.end(embedGuardHtml(selfBase));
+      return;
+    }
+    if (path === '/pick-product') {
+      response.writeHead(200, { 'content-type': 'text/html' });
+      response.end(PICK_PRODUCT_HTML);
       return;
     }
     if (path === '/redirect') {
