@@ -1,10 +1,31 @@
 import { createServer, type Server } from 'node:http';
-import { ARTICLE_HTML, JS_HTML, ROBOTS_TXT, TABLE_HTML } from './pages.js';
+import {
+  ARTICLE_HTML,
+  JS_HTML,
+  ROBOTS_TXT,
+  SITE_A_HTML,
+  SITE_B_HTML,
+  SITE_BLOCKED_HTML,
+  SITE_DEEP_HTML,
+  SITE_DEEPER_HTML,
+  TABLE_HTML,
+  bingResultsHtml,
+  siteHomeHtml,
+  sitemapXml,
+} from './pages.js';
 
 export interface FixtureServer {
   baseUrl: string;
   close: () => Promise<void>;
   stats: { slowHits: number; slowMaxConcurrent: number };
+}
+
+export interface FixtureOptions {
+  // Where the fixture site's one external link points. Tests that crawl
+  // with external links allowed pass a second fixture server's address;
+  // everyone else gets a placeholder that is never fetched, because a
+  // crawl without the external option never follows the link.
+  externalBaseUrl?: string;
 }
 
 // A small HTTP server on a loopback address serving the fixture pages.
@@ -16,12 +37,54 @@ const SLOW_HTML = `<!doctype html>
 <p>${'A deliberately slow page for the concurrency tests. '.repeat(12)}</p>
 </article></main></body></html>`;
 
-export function startFixtureServer(): Promise<FixtureServer> {
+export function startFixtureServer(options: FixtureOptions = {}): Promise<FixtureServer> {
   const stats = { slowHits: 0, slowMaxConcurrent: 0 };
+  const externalBaseUrl = options.externalBaseUrl ?? 'https://example.com';
   let slowCurrent = 0;
   const server: Server = createServer((request, response) => {
     const parsed = new URL(request.url ?? '/', 'http://fixture.local');
     const path = parsed.pathname;
+    const selfBase = `http://${request.headers.host ?? 'fixture.local'}`;
+    if (path === '/sitemap.xml') {
+      response.writeHead(200, { 'content-type': 'application/xml' });
+      response.end(sitemapXml(selfBase));
+      return;
+    }
+    if (path === '/bing-search') {
+      response.writeHead(200, { 'content-type': 'text/html' });
+      response.end(bingResultsHtml(selfBase));
+      return;
+    }
+    if (path === '/site/' || path === '/site') {
+      response.writeHead(200, { 'content-type': 'text/html' });
+      response.end(siteHomeHtml(`${externalBaseUrl}/article`));
+      return;
+    }
+    if (path === '/site/a') {
+      response.writeHead(200, { 'content-type': 'text/html' });
+      response.end(SITE_A_HTML);
+      return;
+    }
+    if (path === '/site/b') {
+      response.writeHead(200, { 'content-type': 'text/html' });
+      response.end(SITE_B_HTML);
+      return;
+    }
+    if (path === '/site/deep') {
+      response.writeHead(200, { 'content-type': 'text/html' });
+      response.end(SITE_DEEP_HTML);
+      return;
+    }
+    if (path === '/site/deep/deeper') {
+      response.writeHead(200, { 'content-type': 'text/html' });
+      response.end(SITE_DEEPER_HTML);
+      return;
+    }
+    if (path === '/site/blocked') {
+      response.writeHead(200, { 'content-type': 'text/html' });
+      response.end(SITE_BLOCKED_HTML);
+      return;
+    }
     if (path === '/slow') {
       // Answers after a delay and records how many slow requests were in
       // flight at once, so tests can prove the caller's concurrency cap.
