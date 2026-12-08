@@ -2,8 +2,9 @@ import type { Express, Request, Response } from 'express';
 import { z } from 'zod';
 import { ScrapeError } from '../guard/errors.js';
 import type { MonitorService } from '../monitors/service.js';
-import { MonitorStore } from '../monitors/store.js';
+import { MonitorStore, type Monitor } from '../monitors/store.js';
 import { logEvent } from '../security/log.js';
+import type { WebhookService } from '../webhooks/deliver.js';
 import {
   describeIssues,
   methodNotAllowed,
@@ -33,7 +34,30 @@ const intervalField = z
   .min(MIN_INTERVAL_MS, `intervalMs can be ${MIN_INTERVAL_MS} at the lowest (one minute).`)
   .max(MAX_INTERVAL_MS, `intervalMs can be ${MAX_INTERVAL_MS} at the highest (seven days).`);
 
-const monitorRequest = z.object({ url: urlField, intervalMs: intervalField }).strict();
+const webhookField = z
+  .object({
+    url: urlField,
+    secret: z
+      .string()
+      .min(8, 'The webhook secret must be at least 8 characters. Choose a longer one.')
+      .max(512, 'The webhook secret is longer than 512 characters. Shorten it.'),
+  })
+  .strict()
+  .optional();
+
+const monitorRequest = z
+  .object({ url: urlField, intervalMs: intervalField, webhook: webhookField })
+  .strict();
+
+// What the API serves for a monitor: everything except the webhook
+// secret, which is write-only like a key.
+export function publicMonitor(monitor: Monitor): Record<string, unknown> {
+  const { webhook, ...rest } = monitor;
+  return {
+    ...rest,
+    ...(webhook ? { webhook: { url: webhook.url } } : {}),
+  };
+}
 
 const scheduleRequest = z
   .object({
@@ -60,10 +84,11 @@ export interface MonitorRoutesDeps {
   store: MonitorStore;
   snapshotsEnabled: boolean;
   limiter: Limiter;
+  webhooks: WebhookService;
 }
 
 export function registerMonitorRoutes(app: Express, deps: MonitorRoutesDeps): void {
-  const { monitorService, store, snapshotsEnabled, limiter } = deps;
+  const { monitorService, store, snapshotsEnabled, limiter, webhooks } = deps;
 
   const requireSnapshots = (response: Response): boolean => {
     if (snapshotsEnabled) return true;
@@ -92,9 +117,14 @@ export function registerMonitorRoutes(app: Express, deps: MonitorRoutesDeps): vo
           'That does not parse as a URL. Send a full web address, for example https://example.com/.',
         );
       }
-      const monitor = await store.createMonitor(parsed.data.url, parsed.data.intervalMs);
+      if (parsed.data.webhook) await webhooks.assertRegistrable(parsed.data.webhook.url);
+      const monitor = await store.createMonitor(
+        parsed.data.url,
+        parsed.data.intervalMs,
+        parsed.data.webhook,
+      );
       logEvent('info', 'monitor_created', { requestId: requestIdOf(response), monitorId: monitor.id });
-      response.status(201).json({ monitor });
+      response.status(201).json({ monitor: publicMonitor(monitor) });
     } catch (error) {
       next(error);
     }
@@ -103,7 +133,7 @@ export function registerMonitorRoutes(app: Express, deps: MonitorRoutesDeps): vo
   app.get('/api/monitors', async (_request: Request, response: Response, next) => {
     try {
       const monitors = await store.listMonitors();
-      response.json({ monitors, count: monitors.length });
+      response.json({ monitors: monitors.map(publicMonitor), count: monitors.length });
     } catch (error) {
       next(error);
     }
@@ -126,7 +156,7 @@ export function registerMonitorRoutes(app: Express, deps: MonitorRoutesDeps): vo
   app.get('/api/monitors/:id', async (request: Request, response: Response, next) => {
     try {
       const monitor = await loadMonitor(request, response);
-      if (monitor) response.json({ monitor });
+      if (monitor) response.json({ monitor: publicMonitor(monitor) });
     } catch (error) {
       next(error);
     }

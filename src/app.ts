@@ -5,29 +5,36 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { z } from 'zod';
 import type { AppConfig } from './config.js';
 import { ScrapeError } from './guard/errors.js';
-import { JobRunner, JobStore } from './jobs/store.js';
+import { JobRunner, JobStore, summarizeJob } from './jobs/store.js';
 import { MapService } from './map/siteMap.js';
 import { ExtractService } from './extract/service.js';
 import { RecipeStore } from './extract/recipes.js';
 import { MonitorService } from './monitors/service.js';
 import { MonitorStore } from './monitors/store.js';
+import { createAuthMiddleware, SessionStore } from './keys/auth.js';
+import { ApiKeyStore } from './keys/store.js';
+import { buildOpenApiSpec } from './openapi/spec.js';
 import { registerDiscoveryRoutes } from './routes/discovery.js';
 import { registerExtractRoutes } from './routes/extract.js';
 import { registerFileRoutes } from './routes/files.js';
 import { registerJobRoutes } from './routes/jobs.js';
+import { registerKeyRoutes } from './routes/keys.js';
 import { registerMonitorRoutes } from './routes/monitors.js';
 import {
   describeIssues,
   methodNotAllowed,
   rateLimitOrReply,
   requestIdOf,
+  sendTooMany,
   sourceKey,
 } from './routes/shared.js';
 import { browserActionsSchema } from './render/actions.js';
+import { WebhookService } from './webhooks/deliver.js';
 import { ScrapeService } from './scrape/service.js';
 import { SearchService } from './search/search.js';
 import { securityHeaders } from './security/headers.js';
 import { ConcurrencyGate, RateLimiter } from './security/inbound.js';
+import { createTierLimits } from './security/tiers.js';
 import { logEvent } from './security/log.js';
 import { SnapshotStore } from './snapshots/store.js';
 
@@ -44,6 +51,7 @@ const scrapeRequest = z
     includeScreenshot: z.boolean().optional(),
     privacyMode: z.boolean().optional(),
     format: z.enum(['citations']).optional(),
+    includeEmbeddings: z.boolean().optional(),
   })
   .strict();
 
@@ -80,6 +88,23 @@ export function createApp(config: AppConfig): express.Express {
   const searchService = new SearchService(config, service);
   const jobStore = new JobStore(config.jobTtlMs, config.maxStoredJobs);
   const jobRunner = new JobRunner(config.maxConcurrentJobs, 20);
+  const webhooks = new WebhookService(config);
+  // A finished job with a webhook registered gets one delivery
+  // attempt sequence; the record lands on the job itself.
+  jobRunner.onFinish = (job) => {
+    if (!job.webhook) return;
+    void webhooks
+      .deliver(job.webhook, 'job.completed', { job: summarizeJob(job) })
+      .then((delivery) => {
+        job.deliveries.push(delivery);
+      })
+      .catch((error: unknown) => {
+        logEvent('error', 'job_webhook_error', {
+          jobId: job.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+  };
   const monitorService = new MonitorService({
     config,
     scrapeService: service,
@@ -87,10 +112,15 @@ export function createApp(config: AppConfig): express.Express {
     store: monitorStore,
     jobStore,
     jobRunner,
+    webhooks,
   });
   monitorService.start();
   const rateLimiter = new RateLimiter(config.rateLimitMax, config.rateLimitWindowMs);
   const gate = new ConcurrencyGate(config.maxConcurrentScrapes);
+  const tiers = createTierLimits(config);
+  const keyStore = new ApiKeyStore(path.resolve(config.dataDir));
+  const sessions = new SessionStore();
+  const authDeps = { config, store: keyStore, sessions, tiers };
 
   app.disable('x-powered-by');
 
@@ -117,6 +147,36 @@ export function createApp(config: AppConfig): express.Express {
 
   app.use(securityHeaders);
 
+  // The blocked-address tier. Once a source has spent its minute of
+  // blocked attempts, every data endpoint answers 429 until the oldest
+  // attempt ages out. Key management, the dashboard session and the
+  // OpenAPI document stay reachable: locking the operator out of the
+  // dashboard because someone else probed the API would be its own
+  // denial of service.
+  const TIER_EXEMPT_PREFIXES = ['/api/keys', '/api/admin', '/api/openapi.json'];
+  app.use((request: Request, response: Response, next: NextFunction) => {
+    if (
+      request.path.startsWith('/api/') &&
+      !TIER_EXEMPT_PREFIXES.some((prefix) => request.path.startsWith(prefix))
+    ) {
+      const source = sourceKey(request);
+      if (tiers.blocked.exceeded(source)) {
+        logEvent('warn', 'tier_blocked_limited', {
+          requestId: requestIdOf(response),
+          path: request.path,
+          source,
+        });
+        sendTooMany(
+          response,
+          tiers.blocked.retryAfterSeconds(source),
+          'Too many requests from this address tried to fetch blocked addresses. Wait for the time in the Retry-After header and try again.',
+        );
+        return;
+      }
+    }
+    next();
+  });
+
   const smallJson = express.json({ limit: '32kb' });
   const largeJson = express.json({ limit: '256kb' });
   app.use((request: Request, response: Response, next: NextFunction) => {
@@ -142,6 +202,12 @@ export function createApp(config: AppConfig): express.Express {
 
   // Liveness only. Version and dependency detail are not served here;
   // callers learn nothing from this endpoint beyond "the process is up".
+  // Key authentication for the data routes. Key management, the
+  // dashboard session and the OpenAPI document authenticate
+  // themselves and are exempt inside the middleware.
+  app.use(createAuthMiddleware(authDeps));
+  registerKeyRoutes(app, authDeps);
+
   app.get('/health', (_request: Request, response: Response) => {
     response.json({ ok: true });
   });
@@ -152,6 +218,16 @@ export function createApp(config: AppConfig): express.Express {
   app.post('/api/scrape', async (request: Request, response: Response, next: NextFunction) => {
     const requestId = requestIdOf(response);
     if (!rateLimitOrReply(rateLimiter, request, response)) return;
+    const source = sourceKey(request);
+    if (tiers.browser.exceeded(source)) {
+      logEvent('warn', 'tier_browser_limited', { requestId, path: request.path, source });
+      sendTooMany(
+        response,
+        tiers.browser.retryAfterSeconds(source),
+        'This address has used its allowance of browser-rendered scrapes for the moment. Wait for the time in the Retry-After header and try again.',
+      );
+      return;
+    }
     if (!gate.tryAcquire()) {
       logEvent('warn', 'concurrency_limited', {
         requestId,
@@ -179,6 +255,7 @@ export function createApp(config: AppConfig): express.Express {
       }
       const { url, ...options } = parsed.data;
       const result = await service.scrape(url, options);
+      if (result.engine === 'browser') tiers.browser.record(source);
       response.json(result);
     } catch (error) {
       next(error);
@@ -196,6 +273,7 @@ export function createApp(config: AppConfig): express.Express {
     store: jobStore,
     runner: jobRunner,
     limiter: rateLimiter,
+    webhooks,
   });
   registerDiscoveryRoutes(app, {
     mapService,
@@ -215,12 +293,20 @@ export function createApp(config: AppConfig): express.Express {
     snapshots,
     limiter: rateLimiter,
     gate,
+    tiers,
   });
   registerMonitorRoutes(app, {
     monitorService,
     store: monitorStore,
     snapshotsEnabled: snapshots !== null,
     limiter: rateLimiter,
+    webhooks,
+  });
+
+  // The OpenAPI document for the whole API, built from the operation
+  // table the coverage test checks against the registered routes.
+  app.get('/api/openapi.json', (_request: Request, response: Response) => {
+    response.json(buildOpenApiSpec());
   });
 
   app.use((_request: Request, response: Response) => {
@@ -228,7 +314,7 @@ export function createApp(config: AppConfig): express.Express {
       error: {
         code: 'NOT_FOUND',
         message:
-          'That route does not exist. The API endpoints are POST /api/scrape, POST /api/extract, POST /api/compare, POST /api/crawl, POST /api/map, POST /api/batch, POST /api/search, POST /api/parse, the recipe endpoints under /api/recipes, the monitor and schedule endpoints under /api/monitors and /api/schedules, and GET /api/snapshots.',
+          'That route does not exist. The API endpoints are POST /api/scrape, POST /api/extract, POST /api/compare, POST /api/crawl, POST /api/map, POST /api/batch, POST /api/search, POST /api/parse, the recipe endpoints under /api/recipes, the monitor and schedule endpoints under /api/monitors and /api/schedules, GET /api/snapshots, the key endpoints under /api/keys, and GET /api/openapi.json, which describes every route.',
         requestId: requestIdOf(response),
       },
     });
@@ -238,6 +324,7 @@ export function createApp(config: AppConfig): express.Express {
     const requestId = requestIdOf(response);
     if (error instanceof ScrapeError) {
       if (error.code === 'BLOCKED_ADDRESS') {
+        tiers.blocked.record(sourceKey(request));
         // The hostname is the caller's own input; the resolved address is
         // deliberately not logged with it beyond this event existing.
         let host = 'unparseable';

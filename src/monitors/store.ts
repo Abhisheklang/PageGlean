@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import type { WebhookConfig, WebhookDelivery } from '../webhooks/deliver.js';
 import type { MarkdownDiff } from './diff.js';
 
 // Monitors and schedules, persisted as JSON files in the data
@@ -17,7 +18,14 @@ export interface Monitor {
   lastCheckedAt: string | null;
   lastSnapshotId: string | null;
   checks: number;
+  // The webhook registered with the monitor, if any, and the newest
+  // delivery records for it. Older monitors stored before webhooks
+  // existed have neither field; readers treat both as absent.
+  webhook?: WebhookConfig;
+  deliveries?: WebhookDelivery[];
 }
+
+const MAX_DELIVERIES_PER_MONITOR = 20;
 
 export interface ChangeRecord extends MarkdownDiff {
   id: string;
@@ -118,7 +126,7 @@ export class MonitorStore {
     return all.find((monitor) => monitor.id === id) ?? null;
   }
 
-  async createMonitor(url: string, intervalMs: number): Promise<Monitor> {
+  async createMonitor(url: string, intervalMs: number, webhook?: WebhookConfig): Promise<Monitor> {
     const monitor: Monitor = {
       id: randomUUID(),
       url,
@@ -127,11 +135,23 @@ export class MonitorStore {
       lastCheckedAt: null,
       lastSnapshotId: null,
       checks: 0,
+      ...(webhook ? { webhook, deliveries: [] } : {}),
     };
     await this.update<MonitorFile>(this.monitorsFile, { monitors: [], changes: [] }, (data) => {
       data.monitors.push(monitor);
     });
     return monitor;
+  }
+
+  // Keeps the record of one webhook delivery with the monitor,
+  // trimmed to the newest MAX_DELIVERIES_PER_MONITOR.
+  async recordDelivery(monitorId: string, delivery: WebhookDelivery): Promise<void> {
+    await this.update<MonitorFile>(this.monitorsFile, { monitors: [], changes: [] }, (data) => {
+      const monitor = data.monitors.find((entry) => entry.id === monitorId);
+      if (!monitor) return;
+      const deliveries = [...(monitor.deliveries ?? []), delivery];
+      monitor.deliveries = deliveries.slice(-MAX_DELIVERIES_PER_MONITOR);
+    });
   }
 
   async removeMonitor(id: string): Promise<boolean> {

@@ -1,6 +1,25 @@
 export const VERSION = '0.1.0';
 export const USER_AGENT = 'PageGlean/0.1 (+https://github.com/Abhisheklang/PageGlean)';
 
+// Thrown when a configuration value is present but not usable. The
+// message is written for the operator: it names the variable, the
+// values it accepts, and what to do. index.ts prints it and stops;
+// a bad value never falls back to a default silently, because a
+// mistyped security setting that quietly became the default would
+// look exactly like a working server.
+export class ConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ConfigError';
+  }
+}
+
+export interface EmbeddingsSettings {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
 export interface AppConfig {
   port: number;
   userAgent: string;
@@ -25,39 +44,154 @@ export interface AppConfig {
   parseMaxBytes: number;
   searchBaseUrl: string;
   monitorTickMs: number;
+  // The operator token that signs the dashboard in and bootstraps key
+  // management. Null when the operator has not set one; key management
+  // is then closed entirely.
+  adminToken: string | null;
+  // When true, every /api data endpoint requires a pg- key carrying
+  // the matching scope. When false, the API is open to whoever can
+  // reach the server, as it was before keys existed.
+  requireKeys: boolean;
+  keyRateLimitPerMinute: number;
+  // Monthly request quota per key. 0 means no quota.
+  keyMonthlyQuota: number;
+  // Tiered limits: how many blocked-address attempts, browser renders
+  // and failed key presentations one source may make inside a minute
+  // before that tier answers 429 on its own.
+  blockedLimitMax: number;
+  browserLimitMax: number;
+  authFailLimitMax: number;
+  webhookMaxAttempts: number;
+  webhookTimeoutMs: number;
+  // The OpenAI-compatible embeddings endpoint, or null when the
+  // operator has not configured one.
+  embeddings: EmbeddingsSettings | null;
 }
 
-function readInt(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+function readInt(
+  env: NodeJS.ProcessEnv,
+  name: string,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
   const raw = env[name];
   if (raw === undefined) return fallback;
-  const value = Number.parseInt(raw, 10);
-  return Number.isFinite(value) && value >= 0 ? value : fallback;
+  const value = Number(raw);
+  if (!/^-?\d+$/.test(raw.trim()) || !Number.isSafeInteger(value) || value < min || value > max) {
+    throw new ConfigError(
+      `${name} must be a whole number between ${min} and ${max}. Got "${raw}". Fix the value, or remove the variable to use the default ${fallback}.`,
+    );
+  }
+  return value;
+}
+
+function readSwitch(env: NodeJS.ProcessEnv, name: string, fallback: boolean): boolean {
+  const raw = env[name];
+  if (raw === undefined) return fallback;
+  if (raw === '1') return true;
+  if (raw === '0') return false;
+  throw new ConfigError(
+    `${name} must be 1 or 0. Got "${raw}". Fix the value, or remove the variable to use the default ${fallback ? 1 : 0}.`,
+  );
+}
+
+function readOptionalString(env: NodeJS.ProcessEnv, name: string): string | null {
+  const raw = env[name];
+  if (raw === undefined || raw === '') return null;
+  return raw;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
+  const requireKeys = readSwitch(env, 'PAGEGLEAN_REQUIRE_KEYS', false);
+  const adminToken = readOptionalString(env, 'PAGEGLEAN_ADMIN_TOKEN');
+  if (requireKeys && !adminToken) {
+    throw new ConfigError(
+      'PAGEGLEAN_REQUIRE_KEYS is 1 but PAGEGLEAN_ADMIN_TOKEN is not set. Without an admin token nobody can sign in to the dashboard or create the first key, so the API would be locked to everyone. Set PAGEGLEAN_ADMIN_TOKEN, or set PAGEGLEAN_REQUIRE_KEYS to 0.',
+    );
+  }
+
+  const searchBaseUrl = env.PAGEGLEAN_SEARCH_BASE_URL || 'https://www.bing.com/search';
+  let parsedSearch: URL;
+  try {
+    parsedSearch = new URL(searchBaseUrl);
+  } catch {
+    throw new ConfigError(
+      `PAGEGLEAN_SEARCH_BASE_URL must be a full web address. Got "${searchBaseUrl}". Fix the value, or remove the variable to use the default https://www.bing.com/search.`,
+    );
+  }
+  if (parsedSearch.protocol !== 'http:' && parsedSearch.protocol !== 'https:') {
+    throw new ConfigError(
+      `PAGEGLEAN_SEARCH_BASE_URL must start with http:// or https://. Got "${searchBaseUrl}".`,
+    );
+  }
+
+  const dataDir = env.PAGEGLEAN_DATA_DIR || 'data';
+  if (dataDir.trim() === '') {
+    throw new ConfigError('PAGEGLEAN_DATA_DIR must name a directory. Got an empty value.');
+  }
+
+  const embeddingsBaseUrl = readOptionalString(env, 'PAGEGLEAN_EMBEDDINGS_BASE_URL');
+  const embeddingsApiKey = readOptionalString(env, 'PAGEGLEAN_EMBEDDINGS_API_KEY');
+  const embeddingsModel = readOptionalString(env, 'PAGEGLEAN_EMBEDDINGS_MODEL');
+  const embeddingsParts: Array<[string, string | null]> = [
+    ['PAGEGLEAN_EMBEDDINGS_BASE_URL', embeddingsBaseUrl],
+    ['PAGEGLEAN_EMBEDDINGS_API_KEY', embeddingsApiKey],
+    ['PAGEGLEAN_EMBEDDINGS_MODEL', embeddingsModel],
+  ];
+  const missingEmbeddings = embeddingsParts.filter(([, value]) => value === null);
+  let embeddings: EmbeddingsSettings | null = null;
+  if (missingEmbeddings.length === 0) {
+    embeddings = {
+      baseUrl: embeddingsBaseUrl as string,
+      apiKey: embeddingsApiKey as string,
+      model: embeddingsModel as string,
+    };
+  } else if (missingEmbeddings.length < 3) {
+    throw new ConfigError(
+      `The embeddings settings are incomplete: ${missingEmbeddings.map(([name]) => name).join(', ')} ${missingEmbeddings.length === 1 ? 'is' : 'are'} not set. Set all three of PAGEGLEAN_EMBEDDINGS_BASE_URL, PAGEGLEAN_EMBEDDINGS_API_KEY and PAGEGLEAN_EMBEDDINGS_MODEL, or remove all three to leave embeddings off.`,
+    );
+  }
+
   return {
-    port: readInt(env, 'PORT', 3000),
+    port: readInt(env, 'PORT', 3000, 1, 65535),
     userAgent: USER_AGENT,
-    allowPrivateAddresses: env.PAGEGLEAN_ALLOW_PRIVATE === '1',
-    allowBenchmarkRange: env.PAGEGLEAN_ALLOW_BENCHMARKING === '1',
-    hostMinIntervalMs: readInt(env, 'PAGEGLEAN_HOST_MIN_INTERVAL_MS', 250),
-    minTextChars: readInt(env, 'PAGEGLEAN_MIN_TEXT_CHARS', 200),
-    fetchTimeoutMs: readInt(env, 'PAGEGLEAN_FETCH_TIMEOUT_MS', 20000),
-    browserTimeoutMs: readInt(env, 'PAGEGLEAN_BROWSER_TIMEOUT_MS', 30000),
+    allowPrivateAddresses: readSwitch(env, 'PAGEGLEAN_ALLOW_PRIVATE', false),
+    allowBenchmarkRange: readSwitch(env, 'PAGEGLEAN_ALLOW_BENCHMARKING', false),
+    hostMinIntervalMs: readInt(env, 'PAGEGLEAN_HOST_MIN_INTERVAL_MS', 250, 0, 60_000),
+    minTextChars: readInt(env, 'PAGEGLEAN_MIN_TEXT_CHARS', 200, 0, 1_000_000),
+    fetchTimeoutMs: readInt(env, 'PAGEGLEAN_FETCH_TIMEOUT_MS', 20_000, 100, 300_000),
+    browserTimeoutMs: readInt(env, 'PAGEGLEAN_BROWSER_TIMEOUT_MS', 30_000, 100, 300_000),
     rendererPython: env.PAGEGLEAN_RENDERER_PYTHON || 'python3',
     maxRedirects: 5,
     maxBodyBytes: 10 * 1024 * 1024,
-    maxConcurrentScrapes: readInt(env, 'PAGEGLEAN_MAX_CONCURRENT_SCRAPES', 8),
-    rateLimitMax: readInt(env, 'PAGEGLEAN_RATE_LIMIT_MAX', 60),
-    rateLimitWindowMs: readInt(env, 'PAGEGLEAN_RATE_LIMIT_WINDOW_MS', 60 * 1000),
-    maxConcurrentJobs: readInt(env, 'PAGEGLEAN_MAX_CONCURRENT_JOBS', 2),
-    jobTtlMs: readInt(env, 'PAGEGLEAN_JOB_TTL_MS', 30 * 60 * 1000),
-    maxStoredJobs: readInt(env, 'PAGEGLEAN_MAX_STORED_JOBS', 100),
-    dataDir: env.PAGEGLEAN_DATA_DIR || 'data',
-    snapshotsEnabled: env.PAGEGLEAN_SNAPSHOTS !== '0',
-    snapshotMaxBytes: readInt(env, 'PAGEGLEAN_SNAPSHOT_MAX_BYTES', 512 * 1024 * 1024),
-    parseMaxBytes: readInt(env, 'PAGEGLEAN_PARSE_MAX_BYTES', 10 * 1024 * 1024),
-    searchBaseUrl: env.PAGEGLEAN_SEARCH_BASE_URL || 'https://www.bing.com/search',
-    monitorTickMs: readInt(env, 'PAGEGLEAN_MONITOR_TICK_MS', 5000),
+    maxConcurrentScrapes: readInt(env, 'PAGEGLEAN_MAX_CONCURRENT_SCRAPES', 8, 1, 1000),
+    rateLimitMax: readInt(env, 'PAGEGLEAN_RATE_LIMIT_MAX', 60, 1, 1_000_000),
+    rateLimitWindowMs: readInt(env, 'PAGEGLEAN_RATE_LIMIT_WINDOW_MS', 60_000, 100, 3_600_000),
+    maxConcurrentJobs: readInt(env, 'PAGEGLEAN_MAX_CONCURRENT_JOBS', 2, 1, 100),
+    jobTtlMs: readInt(env, 'PAGEGLEAN_JOB_TTL_MS', 30 * 60 * 1000, 0, 7 * 24 * 60 * 60 * 1000),
+    maxStoredJobs: readInt(env, 'PAGEGLEAN_MAX_STORED_JOBS', 100, 1, 100_000),
+    dataDir,
+    snapshotsEnabled: readSwitch(env, 'PAGEGLEAN_SNAPSHOTS', true),
+    snapshotMaxBytes: readInt(
+      env,
+      'PAGEGLEAN_SNAPSHOT_MAX_BYTES',
+      512 * 1024 * 1024,
+      0,
+      1024 * 1024 * 1024 * 1024,
+    ),
+    parseMaxBytes: readInt(env, 'PAGEGLEAN_PARSE_MAX_BYTES', 10 * 1024 * 1024, 1, 100 * 1024 * 1024),
+    searchBaseUrl,
+    monitorTickMs: readInt(env, 'PAGEGLEAN_MONITOR_TICK_MS', 5000, 250, 3_600_000),
+    adminToken,
+    requireKeys,
+    keyRateLimitPerMinute: readInt(env, 'PAGEGLEAN_KEY_RATE_LIMIT_PER_MINUTE', 60, 1, 100_000),
+    keyMonthlyQuota: readInt(env, 'PAGEGLEAN_KEY_MONTHLY_QUOTA', 10_000, 0, 100_000_000),
+    blockedLimitMax: readInt(env, 'PAGEGLEAN_BLOCKED_LIMIT_MAX', 10, 1, 10_000),
+    browserLimitMax: readInt(env, 'PAGEGLEAN_BROWSER_LIMIT_MAX', 10, 1, 10_000),
+    authFailLimitMax: readInt(env, 'PAGEGLEAN_AUTH_FAIL_LIMIT_MAX', 20, 1, 10_000),
+    webhookMaxAttempts: readInt(env, 'PAGEGLEAN_WEBHOOK_MAX_ATTEMPTS', 3, 1, 10),
+    webhookTimeoutMs: readInt(env, 'PAGEGLEAN_WEBHOOK_TIMEOUT_MS', 10_000, 100, 60_000),
+    embeddings,
   };
 }

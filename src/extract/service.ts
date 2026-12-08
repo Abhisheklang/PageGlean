@@ -1,5 +1,12 @@
 import * as cheerio from 'cheerio';
 import type { AppConfig } from '../config.js';
+import {
+  EMBEDDINGS_NOT_CONFIGURED_MESSAGE,
+  EmbeddingsError,
+  embeddingsConfigured,
+  embeddingsForText,
+  type EmbeddingsBlock,
+} from '../embeddings/client.js';
 import { ScrapeError } from '../guard/errors.js';
 import { renderWithBrowser } from '../render/browserEngine.js';
 import type { CitationSource, ScrapeService } from '../scrape/service.js';
@@ -23,6 +30,10 @@ import { leafPaths, specAtPath, type ExtractionSchema } from './schema.js';
 export interface ExtractOptions {
   verifyVisually?: boolean;
   format?: 'citations';
+  // Also embed the source page's markdown with the configured
+  // embeddings endpoint. Unconfigured, the result carries a warning
+  // instead of vectors.
+  includeEmbeddings?: boolean;
 }
 
 export interface ExtractResult {
@@ -39,6 +50,9 @@ export interface ExtractResult {
   verified?: Record<string, boolean>;
   sources?: CitationSource[];
   citations?: Record<string, number[]>;
+  // Set when embeddings were asked for and the configured endpoint
+  // returned them: the model name and one vector per markdown chunk.
+  embeddings?: EmbeddingsBlock;
   warnings: string[];
 }
 
@@ -158,16 +172,36 @@ export class ExtractService {
   }
 
   private async finish(
-    base: Omit<ExtractResult, 'verified' | 'sources' | 'citations'> & {
+    base: Omit<ExtractResult, 'verified' | 'sources' | 'citations' | 'embeddings'> & {
       title: string | null;
       fetchedAt: string;
     },
     schema: ExtractionSchema,
     options: ExtractOptions,
     verifyUrl: string,
+    sourceMarkdown?: string,
   ): Promise<ExtractResult> {
     const { title, fetchedAt, ...rest } = base;
     const result: ExtractResult = { ...rest };
+    if (options.includeEmbeddings) {
+      // Same rule as scrape: vectors from the configured endpoint or
+      // a plain warning, never invented numbers.
+      if (!embeddingsConfigured(this.config)) {
+        result.warnings.push(EMBEDDINGS_NOT_CONFIGURED_MESSAGE);
+      } else if (sourceMarkdown === undefined) {
+        result.warnings.push('Embeddings were asked for, but this extraction has no page text to embed.');
+      } else {
+        try {
+          result.embeddings = await embeddingsForText(this.config, sourceMarkdown);
+        } catch (error) {
+          result.warnings.push(
+            error instanceof EmbeddingsError
+              ? error.message
+              : 'Embeddings were asked for, but the embeddings call failed.',
+          );
+        }
+      }
+    }
     if (options.verifyVisually) {
       try {
         result.verified = await this.verifyVisually(verifyUrl, result.data, schema);
@@ -229,6 +263,7 @@ export class ExtractService {
       schema,
       options,
       internal.result.finalUrl,
+      internal.result.markdown,
     );
   }
 
@@ -282,6 +317,7 @@ export class ExtractService {
       schema,
       options,
       stored.meta.url,
+      stored.markdown,
     );
   }
 

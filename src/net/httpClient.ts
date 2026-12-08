@@ -86,6 +86,88 @@ function bindingDispatcher(addresses: string[]): Agent {
   return new Agent({ connect: connector });
 }
 
+// Chooses the dispatcher for one hop: the shared proxy agent when a
+// proxy applies, otherwise a binding agent that connects only to the
+// validated addresses. Only the binding agent is closed afterwards;
+// the proxy agent is cached and shared.
+function hopDispatcher(
+  url: URL,
+  addresses: string[],
+  env: NodeJS.ProcessEnv,
+): { dispatcher: Agent | ProxyAgent | undefined; close: () => Promise<void> } {
+  const proxy = dispatcherFor(url, env);
+  if (proxy) return { dispatcher: proxy, close: async () => undefined };
+  if (addresses.length === 0) return { dispatcher: undefined, close: async () => undefined };
+  const binding = bindingDispatcher(addresses);
+  return {
+    dispatcher: binding,
+    close: async () => {
+      await binding.close().catch(() => undefined);
+    },
+  };
+}
+
+export interface GuardedPostResult {
+  status: number;
+}
+
+// POSTs a JSON body through the same guard as a fetch: the URL is
+// validated, the connection binds to the validated addresses, and no
+// redirect is followed (a webhook receiver that redirects is
+// recorded by its status, not chased). Used for webhook delivery,
+// which is the one place PageGlean sends data out.
+export async function postGuardedJson(
+  rawUrl: string,
+  body: string,
+  headers: Record<string, string>,
+  config: AppConfig,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<GuardedPostResult> {
+  const { url, addresses } = await validateUrl(rawUrl, {
+    allowPrivate: config.allowPrivateAddresses,
+    allowBenchmarkRange: config.allowBenchmarkRange,
+  });
+  const { dispatcher, close } = hopDispatcher(url, addresses, env);
+  try {
+    const response = await undiciFetch(url, {
+      method: 'POST',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(config.webhookTimeoutMs),
+      dispatcher,
+      headers: {
+        'user-agent': config.userAgent,
+        'content-type': 'application/json',
+        ...headers,
+      },
+      body,
+    });
+    // The receiver's body is read only to free the connection, and
+    // capped like any other body.
+    if (response.body) {
+      const reader = response.body.getReader();
+      let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > 64 * 1024) {
+          await reader.cancel().catch(() => undefined);
+          break;
+        }
+      }
+    }
+    return { status: response.status };
+  } catch {
+    throw new ScrapeError(
+      'FETCH_FAILED',
+      `The webhook receiver at ${url.hostname} could not be reached.`,
+      502,
+    );
+  } finally {
+    await close();
+  }
+}
+
 function timeoutError(config: AppConfig): ScrapeError {
   return new ScrapeError(
     'FETCH_FAILED',
@@ -163,15 +245,11 @@ export async function fetchGuarded(
     const { url, addresses } = validated;
     trace?.({ url: url.toString(), hop, decision: 'allowed' });
 
-    const proxy = dispatcherFor(url, env);
-    const binding = proxy ? undefined : addresses.length > 0 ? bindingDispatcher(addresses) : undefined;
-    const dispatcher = proxy ?? binding;
     // When a proxy is in play the proxy resolves the name itself, so
     // address binding cannot apply to that hop; the guard has validated
     // the addresses the local resolver returned for the name. Direct
-    // connections always bind to the validated set. Only the per-request
-    // binding dispatcher is closed afterwards; the proxy dispatcher is
-    // cached and shared.
+    // connections always bind to the validated set.
+    const { dispatcher, close } = hopDispatcher(url, addresses, env);
 
     try {
       const remaining = deadline - Date.now();
@@ -241,7 +319,7 @@ export async function fetchGuarded(
         body,
       };
     } finally {
-      if (binding) await binding.close().catch(() => undefined);
+      await close();
     }
   }
 

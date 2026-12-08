@@ -6,6 +6,7 @@ import { JobRunner, JobStore } from '../jobs/store.js';
 import type { ScrapeService } from '../scrape/service.js';
 import { logEvent } from '../security/log.js';
 import type { SnapshotStore } from '../snapshots/store.js';
+import type { WebhookService } from '../webhooks/deliver.js';
 import { diffMarkdown, summariseDiff } from './diff.js';
 import { MonitorStore, type ChangeRecord, type Monitor, type Schedule } from './store.js';
 
@@ -22,6 +23,7 @@ export interface MonitorServiceDeps {
   store: MonitorStore;
   jobStore: JobStore;
   jobRunner: JobRunner;
+  webhooks?: WebhookService;
 }
 
 const EMPTY_DIFF = {
@@ -144,6 +146,23 @@ export class MonitorService {
       monitorId: monitor.id,
       changed: record.changed,
     });
+    // A detected change is the monitor's webhook moment. The
+    // delivery record is kept with the monitor; a failed delivery
+    // never fails the check itself.
+    if (record.changed && monitor.webhook && this.deps.webhooks) {
+      try {
+        const delivery = await this.deps.webhooks.deliver(monitor.webhook, 'monitor.changed', {
+          monitor: { id: monitor.id, url: monitor.url },
+          change: record,
+        });
+        await this.deps.store.recordDelivery(monitor.id, delivery);
+      } catch (error) {
+        logEvent('error', 'monitor_webhook_error', {
+          monitorId: monitor.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
     return record;
   }
 

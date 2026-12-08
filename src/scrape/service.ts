@@ -1,5 +1,12 @@
 import type { AppConfig } from '../config.js';
 import { collectLinkAnchors, extractContent, type ExtractedContent } from '../clean/convert.js';
+import {
+  EMBEDDINGS_NOT_CONFIGURED_MESSAGE,
+  EmbeddingsError,
+  embeddingsConfigured,
+  embeddingsForText,
+  type EmbeddingsBlock,
+} from '../embeddings/client.js';
 import { estimateTokens } from '../clean/tokens.js';
 import { ScrapeError } from '../guard/errors.js';
 import { fetchGuarded, type FetchTrace } from '../net/httpClient.js';
@@ -43,6 +50,9 @@ export interface ScrapeOptions {
   // 'citations' annotates the markdown's headings with a source number
   // and adds the sources list described by CitationSource.
   format?: 'citations';
+  // Also embed the markdown with the configured embeddings endpoint.
+  // Unconfigured, the result carries a warning instead of vectors.
+  includeEmbeddings?: boolean;
 }
 
 export interface ScrapeResult {
@@ -77,6 +87,9 @@ export interface ScrapeResult {
   networkLog?: NetworkLogEntry[];
   // Set when the citations format was asked for.
   sources?: CitationSource[];
+  // Set when embeddings were asked for and the configured endpoint
+  // returned them: the model name and one vector per markdown chunk.
+  embeddings?: EmbeddingsBlock;
 }
 
 // The largest screenshot a scrape returns. A bigger capture is left out
@@ -351,6 +364,26 @@ export class ScrapeService {
       ];
     }
 
+    // Embeddings, when asked for: the vectors come from the
+    // configured endpoint or not at all. A failure lands in the
+    // warnings, never as invented numbers.
+    let embeddings: EmbeddingsBlock | undefined;
+    if (options.includeEmbeddings) {
+      if (!embeddingsConfigured(this.config)) {
+        warnings.push(EMBEDDINGS_NOT_CONFIGURED_MESSAGE);
+      } else {
+        try {
+          embeddings = await embeddingsForText(this.config, markdown);
+        } catch (error) {
+          warnings.push(
+            error instanceof EmbeddingsError
+              ? error.message
+              : 'Embeddings were asked for, but the embeddings call failed.',
+          );
+        }
+      }
+    }
+
     // The token receipt measures the markdown actually returned, so it
     // is counted again after any citation markers were appended.
     const finalMarkdownTokens = estimateTokens(markdown);
@@ -377,6 +410,7 @@ export class ScrapeService {
       ...(actionResults ? { actionResults } : {}),
       ...(options.privacyMode ? { networkLog } : {}),
       ...(sources ? { sources } : {}),
+      ...(embeddings ? { embeddings } : {}),
     };
 
     return { result, html: rawHtml, linkAnchors: collectLinkAnchors(rawHtml, finalUrl) };

@@ -13,6 +13,7 @@ PageGlean runs as a web app with an HTTP API. You can self-host it with Docker, 
 - [Run with Docker](#run-with-docker)
 - [Run with Node](#run-with-node)
 - [Use the API](#use-the-api)
+- [API keys and the dashboard](#api-keys-and-the-dashboard)
 - [What a scrape returns](#what-a-scrape-returns)
 - [Extract structured data](#extract-structured-data)
 - [Recipes](#recipes)
@@ -25,6 +26,10 @@ PageGlean runs as a web app with an HTTP API. You can self-host it with Docker, 
 - [Snapshot archive](#snapshot-archive)
 - [Monitors](#monitors)
 - [Schedules](#schedules)
+- [Webhooks](#webhooks)
+- [Streaming results](#streaming-results)
+- [MCP server](#mcp-server)
+- [Embeddings](#embeddings)
 - [Safety and politeness](#safety-and-politeness)
 - [Configuration](#configuration)
 - [Development](#development)
@@ -72,11 +77,31 @@ curl -X POST http://localhost:3000/api/scrape \
 
 The response is JSON. The fields are described in the next section. A worked example with real output from a test run is in [docs/live-scrape-results.md](docs/live-scrape-results.md).
 
-The body must be a JSON object with only the url field, at most 32 KB. Bodies with extra fields are refused with a 400. Errors are JSON too, with a code, a message written for the person calling, and a request ID that matches the X-Request-Id response header.
+The body must be a JSON object with a url field and any of the options described below, at most 32 KB. Bodies with fields the API does not define are refused with a 400. Errors are JSON too, with a code, a message written for the person calling, and a request ID that matches the X-Request-Id response header.
 
-The web page at / does the same thing in a browser, with tabs for scrape, crawl, map, batch and extract: paste a URL and read the markdown and the receipt.
+The web page at / does the same thing in a browser, with tabs for scrape, crawl, map, batch, extract and keys: paste a URL and read the markdown and the receipt.
 
 The other endpoints share the same error shape and the same safety rules. Their request bodies are capped at 256 KB.
+
+The whole API is described as an OpenAPI document at GET /api/openapi.json: every route, method, request shape and error. A test compares the document against the routes the server actually registers, so the two cannot drift apart quietly.
+
+## API keys and the dashboard
+
+PageGlean is a single-operator tool. There are no user accounts and no sign-up: the person who runs the server holds one admin token, set in the environment as PAGEGLEAN_ADMIN_TOKEN, and that token is used once, to sign in to the dashboard and issue API keys. Callers then use keys, never the token.
+
+A key looks like `pg-<id>-<secret>`. The full key is shown exactly once, in the response that creates it (and once more when it is rotated). The server stores only a salted hash of the secret, the key's name, its scopes, when it was created and last used, and whether it has been revoked, in `keys.json` in the data directory. A key carries one or more scopes: scrape, crawl, map, batch, extract, search, parse, and admin-read, which may read the key list and usage but never change anything. Each key also has its own limits: a requests-per-minute limit and a monthly request quota, set at creation or left at the server defaults. Usage is counted per key per day in `key-usage.json`, and GET /api/keys/{id}/usage reads it back.
+
+- POST /api/keys creates a key and returns the secret once. GET /api/keys lists keys by metadata only.
+- POST /api/keys/{id}/revoke stops a key working at once. POST /api/keys/{id}/rotate replaces the secret: the old key stops working immediately and the new one is shown once.
+- Keys are sent as `Authorization: Bearer <key>` or in the `X-API-Key` header. A key in a URL is never accepted.
+- A request past a key's per-minute limit or its monthly quota gets a 429 with a Retry-After header. A key without the scope an endpoint needs gets a 403 naming the scope.
+
+Two modes decide whether keys are needed at all:
+
+- Open mode (the default): no key is needed, as before. A key sent anyway is still checked, metered and limited, so turning keys on later changes nothing for callers already using one.
+- Required mode (PAGEGLEAN_REQUIRE_KEYS=1): every data endpoint requires a valid key with the matching scope. The server refuses to start in this mode without an admin token, because there would be no way to issue the first key.
+
+The dashboard's Keys tab signs in with the admin token. The sign-in sets a session cookie that is httpOnly, SameSite=Strict and 30 minutes long; the token itself is never put in a URL or kept by the page after sign-in. From the tab the operator creates keys (the secret appears once, with a copy button), reads usage, revokes and rotates. The playground's API key field holds a key in the browser session only, so the playground keeps working when keys are required; it is gone when the tab closes.
 
 ## What a scrape returns
 
@@ -91,6 +116,7 @@ The other endpoints share the same error shape and the same safety rules. Their 
 - `fetchTimeMs`: how long the scrape took, in milliseconds.
 - `warnings`: anything that went wrong along the way but did not stop the scrape, for example a failed browser render after a thin fetch.
 - `snapshotId`: the ID under which this scrape was stored in the snapshot archive, when the archive is on and had room for it.
+- `embeddings`: when `includeEmbeddings` was sent and an embeddings endpoint is configured, the model name and one vector per markdown chunk, exactly as the endpoint returned them. See [Embeddings](#embeddings).
 
 Three options change what a scrape does:
 
@@ -261,12 +287,57 @@ A schedule runs work on an interval: either a crawl, or a check of an existing m
 
 After each run the schedule stores a `lastDigest`: for a crawl, the page and failure counts and the crawl's note; for a monitor check, a plain summary of what changed since the previous run, or that nothing did. Schedules are stored in `schedules.json` in the data directory and, like monitors, pause while the server is down and resume when it starts.
 
+## Webhooks
+
+A crawl, a batch and a monitor can each carry a webhook: an object with a `url` and a `secret` of at least 8 characters, sent when the work is created.
+
+- When a crawl or batch job finishes (done, failed or cancelled), PageGlean POSTs a JSON event named `job.completed` to the URL, holding the job summary. When a monitor check finds a change, it POSTs `monitor.changed` with the monitor and the change record.
+- Every delivery is signed: the `X-PageGlean-Signature` header holds `sha256=` followed by the hex HMAC-SHA256 of the exact request body, keyed with the webhook secret. The event name travels in `X-PageGlean-Event` and a delivery ID in `X-PageGlean-Delivery`. A receiver verifies the signature against the raw body before trusting the event.
+- A failed delivery is retried up to PAGEGLEAN_WEBHOOK_MAX_ATTEMPTS times in total (default 3), with a short growing pause. A 4xx answer is not retried: the receiver has refused the event itself. Each finished delivery leaves a record with the job (GET the job's results) or the monitor: the event, the attempts, the last status seen and whether it was delivered.
+- The webhook URL goes through the same address policy as a scrape before the job or monitor is even created. A URL the policy blocks is refused at registration with a plain error, and delivery connects only to the addresses that passed the check, exactly like a fetch.
+- The secret is write-only: job and monitor responses show the webhook URL, never the secret.
+
+## Streaming results
+
+While a crawl or batch job runs, its results can be read as a stream instead of by polling: GET /api/crawl/{id}/stream or GET /api/batch/{id}/stream answers with newline-delimited JSON (content type `application/x-ndjson`). Each finished page arrives as one line, `{"type": "page", "page": ...}`, each failure as `{"type": "failure", "failure": ...}`, in the order they completed, and the stream ends with `{"type": "summary", "summary": ...}` and closes. A job that already finished streams everything it has, then the summary. The stream is a second view of the same job: polling the status and results endpoints keeps working as before.
+
+## MCP server
+
+PageGlean also runs as an MCP server over stdio, for MCP clients such as editors and agent harnesses. It is a separate entry point with its own bin, `pageglean-mcp`; the web server does not start it and it opens no port. It exposes six tools that call the same core library in-process, under the same configuration and address policy as the web server: `scrape`, `extract`, `crawl_start`, `crawl_status`, `map` and `search`. Crawl jobs live in the MCP process's memory and end with it.
+
+After `npm run build`, an MCP client launches it like this:
+
+```json
+{
+  "mcpServers": {
+    "pageglean": {
+      "command": "node",
+      "args": ["/path/to/pageglean/dist/mcp.js"],
+      "env": { "PAGEGLEAN_DATA_DIR": "/path/to/data" }
+    }
+  }
+}
+```
+
+Or, from the source tree during development: `npx tsx src/mcp.ts`.
+
+## Embeddings
+
+Scrape and extract accept `includeEmbeddings: true`. PageGlean then sends the page's markdown, cut into chunks, to an OpenAI-compatible embeddings endpoint and returns the vectors unchanged in an `embeddings` field, with the model name recorded and one entry per chunk. The endpoint is configured by the operator, never by the page being read:
+
+- `PAGEGLEAN_EMBEDDINGS_BASE_URL`: the endpoint's base URL; PageGlean POSTs to `<base>/embeddings`.
+- `PAGEGLEAN_EMBEDDINGS_MODEL`: the model name sent with the request and recorded in the response.
+- `PAGEGLEAN_EMBEDDINGS_API_KEY`: optional; sent as a Bearer token when set.
+
+All three of base URL and model must be set together; a partial setup stops the server at startup with an error naming what is missing. When no endpoint is configured, `includeEmbeddings` does not fail the request: the response carries no embeddings and the warnings say plainly that no endpoint is configured. Vectors are never invented locally.
+
 ## Safety and politeness
 
 - PageGlean refuses to fetch private, loopback, link-local and other reserved network addresses, including the translated forms that hide an IPv4 address inside an IPv6 one, and it checks the address again after every redirect. This guard matters because a scraping tool fetches URLs that other people supply.
 - When it connects directly, it connects only to the addresses that passed that check. The hostname is still used for the Host header and for TLS, so certificates are verified against the real name, but a DNS answer that changes after the check is never used.
 - The browser renderer applies the same address policy to every request the browser makes: the starting page, redirects inside the browser, and subresources such as scripts and images.
 - Callers are limited as well: at most 8 scrapes run at once and at most 60 requests a minute are accepted from one source address. Past either limit the API answers 429 with a Retry-After header.
+- Three tighter limits sit on top of that, each per source and per minute, because the traffic they count is the traffic that costs or endangers the server most: requests that hit a blocked address (PAGEGLEAN_BLOCKED_LIMIT_MAX, default 10), browser-rendered scrapes (PAGEGLEAN_BROWSER_LIMIT_MAX, default 10), and failed API key presentations (PAGEGLEAN_AUTH_FAIL_LIMIT_MAX, default 20). Ordinary successful traffic is not counted against any of the three. Past a tier limit the API answers 429 for that kind of traffic until the minute turns.
 - The crawl, map, batch, search, extract, compare, monitor and schedule endpoints fetch through the same guarded fetcher as a single scrape. There is no second, unguarded path to the network for them to fall back on. Extraction from a stored snapshot fetches nothing at all.
 - It reads each site's robots.txt and refuses paths the site disallows for its user agent.
 - It spaces out requests to the same host instead of sending them all at once. The default gap is 250 milliseconds and can be changed.
@@ -298,6 +369,18 @@ All configuration is through environment variables.
 | `PAGEGLEAN_PARSE_MAX_BYTES` | `10485760` | Largest file the parse endpoint accepts, in bytes. |
 | `PAGEGLEAN_SEARCH_BASE_URL` | `https://www.bing.com/search` | The results page the search endpoint reads. |
 | `PAGEGLEAN_MONITOR_TICK_MS` | `5000` | How often the in-process timer wakes to run due monitor checks and schedules, in milliseconds. |
+| `PAGEGLEAN_ADMIN_TOKEN` | unset | The operator token that signs the dashboard in so it can issue API keys. Without it, key management is off and the key endpoints answer 404. Never sent by callers; keys are for that. |
+| `PAGEGLEAN_REQUIRE_KEYS` | `0` | Set to `1` to require a valid API key with the matching scope on every data endpoint. The server refuses to start in this mode without PAGEGLEAN_ADMIN_TOKEN. |
+| `PAGEGLEAN_KEY_RATE_LIMIT_PER_MINUTE` | `60` | Default per-key request limit inside one minute, used when a key is created without its own. |
+| `PAGEGLEAN_KEY_MONTHLY_QUOTA` | `10000` | Default per-key monthly request quota, used when a key is created without its own. `0` means no quota. |
+| `PAGEGLEAN_BLOCKED_LIMIT_MAX` | `10` | Blocked-address attempts one source may make inside a minute before that tier answers 429. |
+| `PAGEGLEAN_BROWSER_LIMIT_MAX` | `10` | Browser-rendered scrapes one source may make inside a minute before that tier answers 429. |
+| `PAGEGLEAN_AUTH_FAIL_LIMIT_MAX` | `20` | Failed API key presentations one source may make inside a minute before that tier answers 429. |
+| `PAGEGLEAN_WEBHOOK_MAX_ATTEMPTS` | `3` | Total delivery attempts for one webhook event before the delivery is recorded as failed. |
+| `PAGEGLEAN_WEBHOOK_TIMEOUT_MS` | `10000` | Timeout for one webhook delivery attempt, in milliseconds. |
+| `PAGEGLEAN_EMBEDDINGS_BASE_URL` | unset | Base URL of an OpenAI-compatible embeddings endpoint. Must be set together with PAGEGLEAN_EMBEDDINGS_MODEL. |
+| `PAGEGLEAN_EMBEDDINGS_API_KEY` | unset | Key for the embeddings endpoint, sent as a Bearer token when set. |
+| `PAGEGLEAN_EMBEDDINGS_MODEL` | unset | Embeddings model name, sent with each request and recorded in responses. |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | unset | When set, fetches to public sites go through the proxy. Hosts listed in `NO_PROXY` are fetched directly. |
 
 ## Development
@@ -314,7 +397,7 @@ Tests run against a local fixture server, so they do not need the internet. The 
 
 The honest limits of this version:
 
-- No API keys or accounts yet. Anyone who can reach the server can use it, so do not expose it to the open internet without your own access control in front of it.
+- API keys are off unless the operator turns them on. In the default open mode anyone who can reach the server can use it, so do not expose it to the open internet without your own access control in front of it, or start it with PAGEGLEAN_REQUIRE_KEYS=1 and an admin token, as described under [API keys and the dashboard](#api-keys-and-the-dashboard).
 - Crawl and batch jobs live in memory only. Restarting the server loses them and their results, as described under [Batch](#batch).
 - Search depends on the public Bing results page, as described under [Search](#search). There is no bundled search index and no provider key support yet.
 - Extraction is deterministic only: it reads the structures already in the page (JSON-LD, microdata, meta tags, tables, labelled text) and does not use a language model, so a field the page does not state in one of those forms comes back missing rather than inferred.
