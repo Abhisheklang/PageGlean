@@ -36,6 +36,7 @@ const extractRequest = z
     schema: z.unknown(),
     verifyVisually: z.boolean().optional(),
     format: z.enum(['citations']).optional(),
+    includeEmbeddings: z.boolean().optional(),
   })
   .strict();
 
@@ -56,6 +57,7 @@ const reextractRequest = z
     schema: z.unknown(),
     verifyVisually: z.boolean().optional(),
     format: z.enum(['citations']).optional(),
+    includeEmbeddings: z.boolean().optional(),
   })
   .strict();
 
@@ -156,7 +158,7 @@ export function registerExtractRoutes(app: Express, deps: ExtractRoutesDeps): vo
         if (!parsed.success) {
           throw new ScrapeError('INVALID_REQUEST', describeIssues(parsed.error));
         }
-        const { url, snapshotId, verifyVisually, format } = parsed.data;
+        const { url, snapshotId, verifyVisually, format, includeEmbeddings } = parsed.data;
         if ((url === undefined) === (snapshotId === undefined)) {
           throw new ScrapeError(
             'INVALID_REQUEST',
@@ -164,7 +166,7 @@ export function registerExtractRoutes(app: Express, deps: ExtractRoutesDeps): vo
           );
         }
         const schema = parseExtractionSchema(parsed.data.schema);
-        const options = { verifyVisually, format };
+        const options = { verifyVisually, format, includeEmbeddings };
         const result = url
           ? await extractService.extractFromUrl(url, schema, options)
           : await extractService.extractFromSnapshot(snapshotId as string, schema, options);
@@ -216,7 +218,7 @@ export function registerExtractRoutes(app: Express, deps: ExtractRoutesDeps): vo
         const result = await extractService.extractFromSnapshot(
           String(request.params.id ?? ''),
           schema,
-          { verifyVisually: parsed.data.verifyVisually, format: parsed.data.format },
+          { verifyVisually: parsed.data.verifyVisually, format: parsed.data.format, includeEmbeddings: parsed.data.includeEmbeddings },
         );
         response.json(result);
       });

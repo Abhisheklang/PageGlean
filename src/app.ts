@@ -51,6 +51,7 @@ const scrapeRequest = z
     includeScreenshot: z.boolean().optional(),
     privacyMode: z.boolean().optional(),
     format: z.enum(['citations']).optional(),
+    includeEmbeddings: z.boolean().optional(),
   })
   .strict();
 
