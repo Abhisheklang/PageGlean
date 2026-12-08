@@ -32,7 +32,7 @@ class RequestError extends Error {}
 const GENERAL_USAGE = `PageGlean command line
 
 Usage:
-  pageglean scrape <url> [--json]
+  pageglean scrape <url> [--transcribe-media] [--json]
   pageglean crawl <url> [--max-pages <n>] [--max-depth <n>] [--json]
   pageglean map <url> [--limit <n>] [--json]
   pageglean extract <url> (--schema <json> | --schema-file <file> | --fields <list>) [--json]
@@ -49,7 +49,7 @@ environment variables as npm start.
 `;
 
 const COMMAND_USAGE: Record<string, string> = {
-  scrape: 'Usage: pageglean scrape <url> [--json]\n\nPrints the page as clean markdown. With --json, prints the whole scrape result.',
+  scrape: 'Usage: pageglean scrape <url> [--transcribe-media] [--json]\n\nPrints the page as clean markdown. With --transcribe-media, the audio and video files the page embeds are transcribed and their transcripts appended, when the server has a transcription provider configured. With --json, prints the whole scrape result.',
   crawl:
     'Usage: pageglean crawl <url> [--max-pages <n>] [--max-depth <n>] [--json]\n\nStarts a crawl, waits for it to finish, and prints each page\'s markdown. With --json, prints the whole results object.',
   map: 'Usage: pageglean map <url> [--limit <n>] [--json]\n\nPrints the site\'s URLs, one per line. With --json, prints the whole map result.',
@@ -63,6 +63,7 @@ const COMMAND_USAGE: Record<string, string> = {
 interface ParsedArgs {
   positionals: string[];
   values: Map<string, string>;
+  flags: Set<string>;
   json: boolean;
 }
 
@@ -70,9 +71,11 @@ function parseArgs(
   command: string,
   args: string[],
   valueFlags: string[],
+  boolFlags: string[] = [],
 ): ParsedArgs {
   const positionals: string[] = [];
   const values = new Map<string, string>();
+  const flags = new Set<string>();
   let json = false;
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index] as string;
@@ -83,6 +86,10 @@ function parseArgs(
     if (arg.startsWith('--')) {
       const equals = arg.indexOf('=');
       const name = equals === -1 ? arg.slice(2) : arg.slice(2, equals);
+      if (equals === -1 && boolFlags.includes(name)) {
+        flags.add(name);
+        continue;
+      }
       if (!valueFlags.includes(name)) {
         throw new UsageError(`Unknown flag --${name} for the ${command} command.`);
       }
@@ -103,7 +110,7 @@ function parseArgs(
     }
     positionals.push(arg);
   }
-  return { positionals, values, json };
+  return { positionals, values, flags, json };
 }
 
 function intFlag(raw: string | undefined, flag: string, fallback: number, min = 1): number {
@@ -199,9 +206,12 @@ function printMarkdown(io: CliIo, markdown: string): void {
 
 async function runCommand(command: string, args: string[], client: Client, io: CliIo): Promise<void> {
   if (command === 'scrape') {
-    const parsed = parseArgs(command, args, []);
+    const parsed = parseArgs(command, args, [], ['transcribe-media']);
     const url = onePositional(command, parsed);
-    const result = await client.request('/api/scrape', 'POST', { url });
+    const result = await client.request('/api/scrape', 'POST', {
+      url,
+      ...(parsed.flags.has('transcribe-media') ? { transcribeMedia: true } : {}),
+    });
     if (parsed.json) printJson(io, result);
     else printMarkdown(io, result.markdown ?? '');
     return;

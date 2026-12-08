@@ -5,11 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PageGlean</title>
 <meta name="description" content="PageGlean is a web scraping tool that turns web pages into clean markdown and structured data for people building with LLMs.">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
 <main>
-  <h1>PageGlean</h1>
+  <div class="brand-row">
+    <img class="brand-mark" src="/logo.svg" alt="" width="46" height="46">
+    <h1>PageGlean</h1>
+  </div>
   <p class="lede">PageGlean turns web pages into clean markdown. Scrape one page, crawl a site, map its URLs, or run a list of pages as one batch. Each result comes with a receipt: how long it took, which engine did the work, and how many tokens the markdown uses compared with the raw HTML.</p>
 
   <div class="field">
@@ -33,6 +39,17 @@
       <div class="field">
         <label for="url-input">Web page address</label>
         <input type="url" id="url-input" name="url" placeholder="https://example.com/article" required>
+      </div>
+      <div class="field field-check">
+        <input type="checkbox" id="scrape-transcribe" name="transcribeMedia">
+        <label for="scrape-transcribe">Transcribe audio and video embedded in the page</label>
+      </div>
+      <div class="actions-editor">
+        <h2>Browser actions</h2>
+        <p class="hint">Optional steps the browser runs before the page is read: wait, scroll, click an element, or type into a field. Giving any step makes the scrape run in the browser. A click or type step needs the CSS selector of its element; a wait step takes milliseconds; a scroll step takes pixels. The steps travel with the shareable link and the request code.</p>
+        <div id="action-rows"></div>
+        <button type="button" id="action-add">Add action</button>
+        <p class="hint" id="action-status" role="status"></p>
       </div>
       <button type="submit" id="submit-button">Scrape</button>
     </form>
@@ -115,6 +132,15 @@
         <div id="schema-builder-rows"></div>
         <button type="button" id="schema-add-field">Add field</button>
         <p class="hint" id="schema-builder-status" role="status"></p>
+      </div>
+      <div class="pick-mode">
+        <h2>Pick fields from the page</h2>
+        <p class="hint">Load the address above into the pick view, then click the elements that hold the values you want. Each click adds a field to the schema builder, with a name and type read from the element, and remembers the CSS selector that finds that element. When the extraction runs, the picked selectors are first saved as the recipe for this site, so the extraction reads the values from the elements you picked. Renaming or removing a picked field in the builder drops its selector. The view is the page with its scripts removed and its subresources not loaded: nothing in it runs, nothing is fetched from the site while it is open, and it is shown in the browser's plain styling rather than the site's.</p>
+        <button type="button" id="pick-load">Load the page for picking</button>
+        <p class="hint" id="pick-status" role="status"></p>
+        <iframe id="pick-frame" title="Pick view of the page" sandbox="allow-same-origin" hidden></iframe>
+        <ul id="pick-list" class="pick-list"></ul>
+        <button type="button" id="pick-clear" hidden>Clear picked fields</button>
       </div>
       <button type="submit" id="extract-submit">Extract</button>
     </form>
@@ -226,7 +252,7 @@
       <label for="share-link-output">Shareable link</label>
       <input type="url" id="share-link-output" name="shareLink" readonly>
     </div>
-    <p class="hint" id="share-status" role="status">The link stores the active tab and its form values in the part of the URL after the hash. It never stores the API key, the admin token or a generated key.</p>
+    <p class="hint" id="share-status" role="status">The link stores the active tab and its form values in the part of the URL after the hash. When a scrape or extraction result is on screen, the link also carries the reference of the stored snapshot behind that result, and opening the link shows the stored result again. It never stores the API key, the admin token or a generated key.</p>
   </section>
 
   <hr class="rule">
