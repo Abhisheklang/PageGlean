@@ -27,6 +27,24 @@ const urlField = z
   .min(1, 'The url field is empty. Send a full web address.')
   .max(4096, 'The url is longer than 4096 characters. Send a shorter address.');
 
+const budgetField = z
+  .object({
+    maxTokens: z
+      .number()
+      .int('budget.maxTokens must be a whole number.')
+      .min(1, 'budget.maxTokens must be at least 1.')
+      .max(10_000_000, 'budget.maxTokens can be at most 10000000.')
+      .optional(),
+    maxDurationMs: z
+      .number()
+      .int('budget.maxDurationMs must be a whole number.')
+      .min(1, 'budget.maxDurationMs must be at least 1.')
+      .max(3_600_000, 'budget.maxDurationMs can be at most 3600000 (one hour).')
+      .optional(),
+  })
+  .strict()
+  .optional();
+
 const crawlRequest = z
   .object({
     url: urlField,
@@ -51,6 +69,17 @@ const crawlRequest = z
       .max(10, 'At most 10 exclude patterns are accepted.')
       .default([]),
     allowExternalLinks: z.boolean().default(false),
+    goal: z
+      .string()
+      .min(1, 'The goal field is empty. Describe in plain words what the crawl is looking for.')
+      .max(300, 'The goal is longer than 300 characters. Shorten it.')
+      .optional(),
+    stopWhenScoreBelow: z
+      .number()
+      .min(0, 'stopWhenScoreBelow can be 0 at the lowest.')
+      .max(1, 'stopWhenScoreBelow can be 1 at the highest.')
+      .optional(),
+    budget: budgetField,
   })
   .strict();
 
@@ -60,6 +89,7 @@ const batchRequest = z
       .array(urlField)
       .min(1, 'Send at least one URL in the urls list.')
       .max(50, 'A batch holds at most 50 URLs. Split a longer list into several batches.'),
+    budget: budgetField,
   })
   .strict();
 
@@ -142,9 +172,9 @@ export function registerJobRoutes(app: Express, deps: JobRoutesDeps): void {
     if (!parsed.success) {
       throw new ScrapeError('INVALID_REQUEST', describeIssues(parsed.error));
     }
-    const urls = parsed.data.urls;
+    const { urls, budget } = parsed.data;
     startJob('batch', request, response, urls[0], async (job) => {
-      await runBatch(job, service, urls);
+      await runBatch(job, service, urls, budget);
     });
   });
   app.all('/api/batch', (request: Request, response: Response) =>
@@ -172,6 +202,9 @@ export function registerJobRoutes(app: Express, deps: JobRoutesDeps): void {
         status: job.status,
         pages: job.pages,
         failures: job.failures,
+        ...(job.note ? { note: job.note } : {}),
+        ...(job.budgetReached ? { budgetReached: job.budgetReached } : {}),
+        ...(job.tokensSpent !== undefined ? { tokensSpent: job.tokensSpent } : {}),
       });
     });
     app.delete(`/api/${kind}/:id`, (request: Request, response: Response) => {
