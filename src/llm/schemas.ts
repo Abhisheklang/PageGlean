@@ -25,6 +25,10 @@ export interface SchemaBuild {
   schemaSource: 'deterministic' | 'provider';
   warnings: string[];
   usage?: ChatUsage;
+  // The model that served the provider route, when it ran: the
+  // caller's override when one was given, otherwise the configured
+  // model. Absent on the deterministic route.
+  model?: string;
 }
 
 // --- Plain-language descriptions, deterministic route -----------------
@@ -144,6 +148,7 @@ const SCHEMA_SYSTEM_MESSAGE =
 export async function buildSchemaFromDescriptions(
   config: AppConfig,
   descriptions: string[],
+  model?: string,
 ): Promise<SchemaBuild> {
   const deterministic = schemaFromDescriptions(descriptions);
   if (!llmConfigured(config)) {
@@ -158,7 +163,7 @@ export async function buildSchemaFromDescriptions(
           `Build an extraction schema for these fields, one field per description, keeping each description on its field as the "description":\n` +
           descriptions.map((description, index) => `${index + 1}. ${description}`).join('\n'),
       },
-    ]);
+    ], undefined, model);
     const schema = providerSchema(result.content, descriptions.length);
     if (!schema) {
       return {
@@ -174,6 +179,7 @@ export async function buildSchemaFromDescriptions(
       schemaSource: 'provider',
       warnings: [],
       ...(result.usage ? { usage: result.usage } : {}),
+      model: result.model,
     };
   } catch (error) {
     return {
@@ -194,6 +200,7 @@ export async function refineInferredSchema(
   config: AppConfig,
   deterministic: ExtractionSchema,
   pageTitle: string | null,
+  model?: string,
 ): Promise<SchemaBuild> {
   if (!llmConfigured(config)) {
     return { schema: deterministic, schemaSource: 'deterministic', warnings: [] };
@@ -209,7 +216,7 @@ export async function refineInferredSchema(
           `Return the same schema with clearer field names and a short "description" added to each field. ` +
           `Do not add or remove fields and do not change any type.\n${JSON.stringify(deterministic)}`,
       },
-    ]);
+    ], undefined, model);
     const schema = providerSchema(result.content, expectedLeaves);
     if (!schema) {
       return {
@@ -241,6 +248,7 @@ export async function refineInferredSchema(
       schemaSource: 'provider',
       warnings: [],
       ...(result.usage ? { usage: result.usage } : {}),
+      model: result.model,
     };
   } catch (error) {
     return {

@@ -6,6 +6,7 @@ import { ExtractService } from '../extract/service.js';
 import { parseExtractionSchema } from '../extract/schema.js';
 import { ScrapeError } from '../guard/errors.js';
 import { AskService } from '../llm/ask.js';
+import { MODEL_NOT_CONFIGURED_MESSAGE, llmConfigured } from '../llm/client.js';
 import { groupEntities, type EntityInput } from '../llm/entities.js';
 import { refineInferredSchema } from '../llm/schemas.js';
 import type { ScrapeService } from '../scrape/service.js';
@@ -33,10 +34,20 @@ const urlField = z
   .min(1, 'The url field is empty. Send a full web address.')
   .max(4096, 'The url is longer than 4096 characters. Send a shorter address.');
 
+// An optional per-request model name: the playground's Settings
+// choice, or any API caller's. It is only a name sent to the
+// operator's own configured endpoint; the server's key never moves.
+const modelField = z
+  .string()
+  .min(1, 'The model field is empty. Name a model or leave the field out.')
+  .max(200, 'The model name is longer than 200 characters. Shorten it.')
+  .optional();
+
 const inferRequest = z
   .object({
     url: urlField.optional(),
     snapshotId: z.string().min(1, 'The snapshotId field is empty.').optional(),
+    model: modelField,
   })
   .strict();
 
@@ -52,6 +63,7 @@ const askRequest = z
       .min(1, 'Send at least one snapshot ID.')
       .max(50, 'At most 50 snapshots can be asked about at once.')
       .optional(),
+    model: modelField,
   })
   .strict();
 
@@ -127,12 +139,15 @@ export function registerLlmRoutes(app: Express, deps: LlmRoutesDeps): void {
         if (!parsed.success) {
           throw new ScrapeError('INVALID_REQUEST', describeIssues(parsed.error));
         }
-        const { url, snapshotId } = parsed.data;
+        const { url, snapshotId, model } = parsed.data;
         if ((url === undefined) === (snapshotId === undefined)) {
           throw new ScrapeError(
             'INVALID_REQUEST',
             'Send exactly one of url (infer from a live page) or snapshotId (infer from a stored snapshot).',
           );
+        }
+        if (model !== undefined && !llmConfigured(config)) {
+          throw new ScrapeError('MODEL_NOT_CONFIGURED', MODEL_NOT_CONFIGURED_MESSAGE);
         }
         let html: string;
         let title: string | null;
@@ -169,7 +184,7 @@ export function registerLlmRoutes(app: Express, deps: LlmRoutesDeps): void {
             'No structured data was found on the page to infer a schema from. Inference reads JSON-LD, microdata, definition lists and two-column tables, and this page has none of them. Write the schema by hand, or build one in the playground.',
           );
         }
-        const built = await refineInferredSchema(config, deterministic, title);
+        const built = await refineInferredSchema(config, deterministic, title, model);
         logEvent('info', 'schema_inferred', {
           requestId: requestIdOf(response),
           schemaSource: built.schemaSource,
@@ -180,6 +195,7 @@ export function registerLlmRoutes(app: Express, deps: LlmRoutesDeps): void {
           schemaSource: built.schemaSource,
           warnings: built.warnings,
           ...(built.usage ? { usage: built.usage } : {}),
+          ...(built.model ? { model: built.model } : {}),
         });
       });
     } catch (error) {
@@ -197,17 +213,20 @@ export function registerLlmRoutes(app: Express, deps: LlmRoutesDeps): void {
         if (!parsed.success) {
           throw new ScrapeError('INVALID_REQUEST', describeIssues(parsed.error));
         }
-        const { question, crawlJobId, snapshotIds } = parsed.data;
+        const { question, crawlJobId, snapshotIds, model } = parsed.data;
         if ((crawlJobId === undefined) === (snapshotIds === undefined)) {
           throw new ScrapeError(
             'INVALID_REQUEST',
             'Send exactly one of crawlJobId (answer from a finished job) or snapshotIds (answer from stored snapshots).',
           );
         }
+        if (model !== undefined && !llmConfigured(config)) {
+          throw new ScrapeError('MODEL_NOT_CONFIGURED', MODEL_NOT_CONFIGURED_MESSAGE);
+        }
         const sources = crawlJobId
           ? askService.sourcesFromJob(crawlJobId)
           : await askService.sourcesFromSnapshots(snapshotIds as string[]);
-        const result = await askService.ask(question, sources);
+        const result = await askService.ask(question, sources, model);
         logEvent('info', 'ask_completed', {
           requestId: requestIdOf(response),
           answerSource: result.answerSource,

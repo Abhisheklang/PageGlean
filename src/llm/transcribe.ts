@@ -70,9 +70,9 @@ export async function transcribeMedia(
     });
     status = response.status;
     responseText = await response.text();
-  } catch (error) {
+  } catch {
     throw new TranscriptionError(
-      `The transcription provider could not be reached. Endpoint said: ${error instanceof Error ? error.message : String(error)}`,
+      'The transcription provider could not be reached. Check that the provider endpoint is running and that PAGEGLEAN_TRANSCRIBE_BASE_URL is right.',
     );
   }
   if (responseText.length > MAX_RESPONSE_BYTES) {

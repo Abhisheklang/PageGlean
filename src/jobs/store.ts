@@ -158,6 +158,13 @@ export class JobStore {
     return job;
   }
 
+  // Every job still held, newest first: the list behind
+  // GET /api/jobs and the playground's Jobs view.
+  list(): Job[] {
+    this.sweep();
+    return [...this.jobs.values()].sort((a, b) => b.createdAt - a.createdAt);
+  }
+
   // Asks a queued or running job to stop. Returns false when the job is
   // unknown or already finished.
   requestCancel(id: string, kind?: JobKind): boolean {
