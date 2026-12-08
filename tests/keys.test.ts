@@ -316,16 +316,20 @@ describe('the dashboard session', () => {
     expect(after.json.signedIn).toBe(false);
   });
 
-  it('serves the playground with the key field and the Keys view', async () => {
+  it('serves the playground with the key field in Settings and the Keys view', async () => {
     const page = await fetch(`${app.baseUrl}/`);
     const html = await page.text();
-    expect(html).toContain('id="api-key-input"');
+    // The API key is asked for in Settings, not on the front screen.
+    expect(html).not.toContain('id="api-key-input"');
+    expect(html).toContain('id="settings-api-key"');
+    expect(html).toContain('for="settings-api-key"');
     expect(html).toContain('id="panel-keys"');
-    expect(html).toContain('id="admin-token-input"');
-    expect(html).toContain('for="admin-token-input"');
+    expect(html).toContain('id="settings-admin-token"');
+    expect(html).toContain('for="settings-admin-token"');
     const script = await fetch(`${app.baseUrl}/app.js`);
     const js = await script.text();
     expect(js).toContain('pageglean-api-key');
+    expect(js).toContain('pageglean-admin-token');
     expect(js).toContain('sessionStorage');
   });
 

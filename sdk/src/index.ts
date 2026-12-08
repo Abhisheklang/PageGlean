@@ -171,6 +171,10 @@ export interface ExtractInput extends ExtractOptions {
   schema?: ExtractionSchema;
   // Plain-language field descriptions, as an alternative to schema.
   fields?: string[];
+  // A model name to serve this request, sent to the operator's
+  // configured endpoint. Only applies with fields; refused when no
+  // provider is configured.
+  model?: string;
 }
 
 export interface ExtractResult {
@@ -190,6 +194,9 @@ export interface ExtractResult {
   embeddings?: EmbeddingsBlock;
   schemaSource?: 'deterministic' | 'provider';
   providerUsage?: ProviderUsage;
+  // The model that served the request, when the schema came from
+  // the provider route.
+  modelUsed?: string;
   warnings: string[];
 }
 
@@ -208,6 +215,9 @@ export interface CompareResult {
 export interface InferSchemaInput {
   url?: string;
   snapshotId?: string;
+  // A model name to serve this request, on the operator's
+  // configured endpoint. Refused when no provider is configured.
+  model?: string;
 }
 
 export interface InferSchemaResult {
@@ -219,6 +229,8 @@ export interface InferSchemaResult {
   schemaSource: 'deterministic' | 'provider';
   warnings: string[];
   usage?: ProviderUsage;
+  // The model that served the request, on the provider route.
+  model?: string;
 }
 
 // --- Ask and entities -------------------------------------------------------
@@ -227,6 +239,9 @@ export interface AskInput {
   question: string;
   crawlJobId?: string;
   snapshotIds?: string[];
+  // A model name to serve this request, on the operator's
+  // configured endpoint. Refused when no provider is configured.
+  model?: string;
 }
 
 export interface AskPassage {
@@ -243,6 +258,8 @@ export interface AskResult {
   passages: AskPassage[];
   note?: string;
   usage?: ProviderUsage;
+  // The model that served the request, on the provider route.
+  model?: string;
 }
 
 export interface EntityGroup {
@@ -665,6 +682,27 @@ export class PageGlean {
 
   openapi(): Promise<Record<string, unknown>> {
     return this.request('/api/openapi.json');
+  }
+
+  // What the server has configured, as names only: whether each of
+  // the language model, embeddings and transcription layers is
+  // configured, the provider name, and the model names the endpoint
+  // serves. Never an address or a key.
+  configSummary(): Promise<{
+    requireKeys: boolean;
+    adminConfigured: boolean;
+    llm:
+      | { configured: false }
+      | { configured: true; provider: string; model: string; models: string[] };
+    embeddings: { configured: false } | { configured: true; provider: string; model: string };
+    transcription: { configured: false } | { configured: true; provider: string; model: string };
+  }> {
+    return this.request('/api/config/summary');
+  }
+
+  // Every crawl and batch job on the server, newest first.
+  jobs(): Promise<{ jobs: JobSummary[]; count: number }> {
+    return this.request('/api/jobs');
   }
 
   // Reading pages

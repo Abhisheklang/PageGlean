@@ -15,6 +15,7 @@ import { createAuthMiddleware, SessionStore } from './keys/auth.js';
 import { ApiKeyStore } from './keys/store.js';
 import { buildOpenApiSpec } from './openapi/spec.js';
 import { registerDiscoveryRoutes } from './routes/discovery.js';
+import { registerConfigRoutes } from './routes/config.js';
 import { registerExtractRoutes } from './routes/extract.js';
 import { registerFileRoutes } from './routes/files.js';
 import { registerJobRoutes } from './routes/jobs.js';
@@ -47,7 +48,7 @@ import { SnapshotStore } from './snapshots/store.js';
 const scrapeRequest = z
   .object({
     url: z
-      .string({ required_error: 'Send a JSON body with a url field.' })
+      .string({ error: 'Send a JSON body with a url field.' })
       .min(1, 'The url field is empty. Send a full web address.')
       .max(4096, 'The url is longer than 4096 characters. Send a shorter address.'),
     actions: browserActionsSchema.optional(),
@@ -313,6 +314,7 @@ export function createApp(config: AppConfig): express.Express {
     limiter: rateLimiter,
     gate,
   });
+  registerConfigRoutes(app, { config });
   registerPickRoutes(app, { service, limiter: rateLimiter, gate, tiers });
   registerExportRoutes(app, { config, jobStore, snapshots, limiter: rateLimiter });
   registerMonitorRoutes(app, {
@@ -334,7 +336,7 @@ export function createApp(config: AppConfig): express.Express {
       error: {
         code: 'NOT_FOUND',
         message:
-          'That route does not exist. The API endpoints are POST /api/scrape, POST /api/extract, POST /api/compare, POST /api/infer-schema, POST /api/ask, POST /api/entities, POST /api/crawl, POST /api/map, POST /api/batch, POST /api/search, POST /api/parse, POST /api/pick/preview, POST /api/export/quarry, the recipe endpoints under /api/recipes, the monitor and schedule endpoints under /api/monitors and /api/schedules, GET /api/snapshots, the key endpoints under /api/keys, and GET /api/openapi.json, which describes every route.',
+          'That route does not exist. The API endpoints are POST /api/scrape, POST /api/extract, POST /api/compare, POST /api/infer-schema, POST /api/ask, POST /api/entities, POST /api/crawl, POST /api/map, POST /api/batch, POST /api/search, POST /api/parse, POST /api/pick/preview, POST /api/export/quarry, the recipe endpoints under /api/recipes, the monitor and schedule endpoints under /api/monitors and /api/schedules, GET /api/snapshots, the key endpoints under /api/keys, GET /api/config/summary, and GET /api/openapi.json, which describes every route.',
         requestId: requestIdOf(response),
       },
     });

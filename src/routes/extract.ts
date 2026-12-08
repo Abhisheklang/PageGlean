@@ -6,6 +6,7 @@ import { ExtractService } from '../extract/service.js';
 import { RecipeStore, hostOfUrl, normaliseHost } from '../extract/recipes.js';
 import { parseExtractionSchema, type ExtractionSchema } from '../extract/schema.js';
 import { ScrapeError } from '../guard/errors.js';
+import { MODEL_NOT_CONFIGURED_MESSAGE, llmConfigured } from '../llm/client.js';
 import { buildSchemaFromDescriptions } from '../llm/schemas.js';
 import { browserActionsSchema } from '../render/actions.js';
 import type { SnapshotStore } from '../snapshots/store.js';
@@ -36,7 +37,7 @@ const extractRequest = z
   .object({
     url: urlField.optional(),
     snapshotId: z.string().min(1, 'The snapshotId field is empty.').optional(),
-    schema: z.unknown(),
+    schema: z.unknown().optional(),
     // Plain-language field descriptions, as an alternative to a
     // schema: "the price", "whether it is in stock". A schema is
     // built from them before the extraction runs, and the response
@@ -54,6 +55,15 @@ const extractRequest = z
     verifyVisually: z.boolean().optional(),
     format: z.enum(['citations']).optional(),
     includeEmbeddings: z.boolean().optional(),
+    // An optional model name for the plain-language fields route:
+    // the model the configured provider endpoint should use to build
+    // the schema. Only a name; it is sent to the operator's own
+    // endpoint with the server's key.
+    model: z
+      .string()
+      .min(1, 'The model field is empty. Name a model or leave the field out.')
+      .max(200, 'The model name is longer than 200 characters. Shorten it.')
+      .optional(),
   })
   .strict();
 
@@ -63,7 +73,7 @@ const compareRequest = z
       .array(urlField)
       .min(2, 'A comparison needs at least two URLs.')
       .max(10, 'A comparison takes at most 10 URLs. Split a longer list into two comparisons.'),
-    schema: z.unknown(),
+    schema: z.unknown().optional(),
     verifyVisually: z.boolean().optional(),
     format: z.enum(['citations']).optional(),
   })
@@ -71,7 +81,7 @@ const compareRequest = z
 
 const reextractRequest = z
   .object({
-    schema: z.unknown(),
+    schema: z.unknown().optional(),
     verifyVisually: z.boolean().optional(),
     format: z.enum(['citations']).optional(),
     includeEmbeddings: z.boolean().optional(),
@@ -102,7 +112,7 @@ const recipeRequest = z
     derive: z
       .object({
         snapshotId: z.string().min(1, 'The derive snapshotId field is empty.'),
-        schema: z.unknown(),
+        schema: z.unknown().optional(),
       })
       .strict()
       .optional(),
@@ -180,7 +190,7 @@ export function registerExtractRoutes(app: Express, deps: ExtractRoutesDeps): vo
         if (!parsed.success) {
           throw new ScrapeError('INVALID_REQUEST', describeIssues(parsed.error));
         }
-        const { url, snapshotId, verifyVisually, format, includeEmbeddings, fields } = parsed.data;
+        const { url, snapshotId, verifyVisually, format, includeEmbeddings, fields, model } = parsed.data;
         if ((url === undefined) === (snapshotId === undefined)) {
           throw new ScrapeError(
             'INVALID_REQUEST',
@@ -193,15 +203,25 @@ export function registerExtractRoutes(app: Express, deps: ExtractRoutesDeps): vo
             'Send either a schema or plain-language fields, not both.',
           );
         }
+        if (model !== undefined && fields === undefined) {
+          throw new ScrapeError(
+            'INVALID_REQUEST',
+            'The model field only applies when the fields are described in plain words: it names the model that builds the schema from them. Send fields with it, or leave the model out.',
+          );
+        }
+        if (model !== undefined && !llmConfigured(config)) {
+          throw new ScrapeError('MODEL_NOT_CONFIGURED', MODEL_NOT_CONFIGURED_MESSAGE);
+        }
         let schema: ExtractionSchema;
-        let schemaOptions: { schemaSource?: 'deterministic' | 'provider'; providerUsage?: { promptTokens: number; completionTokens: number; totalTokens: number } } = {};
+        let schemaOptions: { schemaSource?: 'deterministic' | 'provider'; providerUsage?: { promptTokens: number; completionTokens: number; totalTokens: number }; modelUsed?: string } = {};
         let schemaWarnings: string[] = [];
         if (fields !== undefined) {
-          const built = await buildSchemaFromDescriptions(config, fields);
+          const built = await buildSchemaFromDescriptions(config, fields, model);
           schema = built.schema;
           schemaOptions = {
             schemaSource: built.schemaSource,
             ...(built.usage ? { providerUsage: built.usage } : {}),
+            ...(built.model ? { modelUsed: built.model } : {}),
           };
           schemaWarnings = built.warnings;
         } else {

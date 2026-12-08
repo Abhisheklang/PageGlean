@@ -41,6 +41,10 @@ export interface ExtractOptions {
   // The provider's token counts for building that schema, when the
   // provider built it and reported them.
   providerUsage?: { promptTokens: number; completionTokens: number; totalTokens: number };
+  // The model that built the schema, when the provider route built
+  // it: the caller's override when one was given, otherwise the
+  // configured model.
+  modelUsed?: string;
 }
 
 export interface ExtractResult {
@@ -65,6 +69,7 @@ export interface ExtractResult {
   // provider built it and reported them.
   schemaSource?: 'deterministic' | 'provider';
   providerUsage?: { promptTokens: number; completionTokens: number; totalTokens: number };
+  modelUsed?: string;
   warnings: string[];
 }
 
@@ -198,6 +203,7 @@ export class ExtractService {
     if (options.schemaSource) {
       result.schemaSource = options.schemaSource;
       if (options.providerUsage) result.providerUsage = options.providerUsage;
+      if (options.modelUsed) result.modelUsed = options.modelUsed;
     }
     if (options.includeEmbeddings) {
       // Same rule as scrape: vectors from the configured endpoint or

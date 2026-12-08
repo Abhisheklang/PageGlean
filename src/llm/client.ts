@@ -47,6 +47,13 @@ export class LlmError extends Error {}
 export const LLM_NOT_CONFIGURED_MESSAGE =
   'No language model provider is configured on this server. Set PAGEGLEAN_LLM_BASE_URL, PAGEGLEAN_LLM_API_KEY and PAGEGLEAN_LLM_MODEL to use the provider route.';
 
+// The answer when a request names a model but the server has no
+// provider configured to serve it: the override is refused plainly
+// rather than silently ignored, so the caller never believes a model
+// ran when none did.
+export const MODEL_NOT_CONFIGURED_MESSAGE =
+  'This request named a model, but no language model provider is configured on this server, so no model can serve it. Configure a provider on the server (PAGEGLEAN_LLM_BASE_URL, PAGEGLEAN_LLM_API_KEY and PAGEGLEAN_LLM_MODEL, or PAGEGLEAN_LLM_PROVIDER=ollama), or send the request without naming a model.';
+
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 
 export function llmConfigured(config: AppConfig): boolean {
@@ -63,15 +70,23 @@ type FetchFn = (url: string, init: Record<string, unknown>) => Promise<{
 // model name and the endpoint's own token counts. Throws LlmError
 // with a plain message on any failure; callers either surface that
 // message or fall back to their deterministic route and say so.
+//
+// A caller may name a model override: a model the endpoint serves
+// instead of the configured default. The override is only a name; it
+// goes to the operator's own configured endpoint with the server's
+// own key, and the result records the model that actually served the
+// request, so a response never credits the wrong model.
 export async function chatComplete(
   config: AppConfig,
   messages: ChatMessage[],
   fetchFn: FetchFn = fetch as unknown as FetchFn,
+  modelOverride?: string,
 ): Promise<ChatResult> {
   const settings = config.llm;
   if (!settings) {
     throw new LlmError(LLM_NOT_CONFIGURED_MESSAGE);
   }
+  const model = modelOverride ?? settings.model;
   const endpoint = `${settings.baseUrl.replace(/\/+$/, '')}/chat/completions`;
   let responseText: string;
   let status: number;
@@ -82,14 +97,17 @@ export async function chatComplete(
         'content-type': 'application/json',
         authorization: `Bearer ${settings.apiKey}`,
       },
-      body: JSON.stringify({ model: settings.model, messages, temperature: 0 }),
+      body: JSON.stringify({ model, messages, temperature: 0 }),
       signal: AbortSignal.timeout(config.webhookTimeoutMs * 4),
     });
     status = response.status;
     responseText = await response.text();
-  } catch (error) {
+  } catch {
+    // The platform error text is not copied into the message: it can
+    // carry internal addresses and library wording a caller cannot
+    // act on. The plain sentence names what to check instead.
     throw new LlmError(
-      `The language model provider could not be reached. Endpoint said: ${error instanceof Error ? error.message : String(error)}`,
+      'The language model provider could not be reached. Check that the provider endpoint is running and that PAGEGLEAN_LLM_BASE_URL is right.',
     );
   }
   if (responseText.length > MAX_RESPONSE_BYTES) {
@@ -126,7 +144,7 @@ export async function chatComplete(
           totalTokens: usageRaw.total_tokens,
         }
       : undefined;
-  return { content, model: settings.model, ...(usage ? { usage } : {}) };
+  return { content, model, ...(usage ? { usage } : {}) };
 }
 
 // Pulls the first JSON object out of a provider answer. Providers wrap

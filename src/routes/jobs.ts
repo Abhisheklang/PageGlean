@@ -133,6 +133,17 @@ function jobNotFound(response: Response, kind: JobKind): void {
 export function registerJobRoutes(app: Express, deps: JobRoutesDeps): void {
   const { config, service, store, runner, limiter, webhooks } = deps;
 
+  // The job list across both kinds, newest first: what the
+  // playground's Jobs view reads. Summaries only; a job's pages are
+  // read through its own results endpoint.
+  app.get('/api/jobs', (_request: Request, response: Response) => {
+    const jobs = store.list().map(summarizeJob);
+    response.json({ jobs, count: jobs.length });
+  });
+  app.all('/api/jobs', (request: Request, response: Response) =>
+    methodNotAllowed(request, response, 'GET', 'Read it to list the crawl and batch jobs on this server.'),
+  );
+
   const startJob = (
     kind: JobKind,
     request: Request,

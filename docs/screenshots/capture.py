@@ -4,17 +4,24 @@
 Runs the real app (via capture-server.ts) against the test fixture
 site, drives the playground in Chromium at 1280x860, and writes:
 
-  dashboard-keys.png    the Keys tab with one key created
+  settings.png          the Settings section: the API key and admin
+                        token fields, the server address, and the AI
+                        section reporting no provider configured
+  dashboard-keys.png    the Keys section with one key created
   scrape-result.png     a finished scrape of the fixture article
   crawl-view.png        a finished crawl of the fixture site
-  schema-builder.png    the Extract tab's schema builder, with a
+  jobs.png              the Jobs section with the finished crawl
+  schema-builder.png    the Extract view's schema builder, with a
                         finished extraction under it
+  dark-mode.png         a finished scrape with the dark theme on
   playground-scrape.mp4 and playground-scrape.gif
                         a recording of one scrape being run
 
 Every capture is of the running application; nothing is mocked up.
-The video comes out of Playwright as a .webm and is converted with
-ffmpeg. Run from the repo root with the workspace Playwright Python:
+The first visit in each browser shows the welcome tour, which the
+captures skip the way a returning user would not see it. The video
+comes out of Playwright as a .webm and is converted with ffmpeg. Run
+from the repo root with the workspace Playwright Python:
 
   PLAYWRIGHT_BROWSERS_PATH=~/workspace/tools/pw-browsers \
     ~/workspace/tools/pwenv/bin/python docs/screenshots/capture.py
@@ -52,6 +59,12 @@ def poll_text(page, selector, needle, timeout_s=40):
     raise RuntimeError(f"timed out waiting for {needle!r} in {selector}")
 
 
+def skip_tour(page):
+    if page.locator("#tour").is_visible():
+        page.click("#tour-skip")
+        page.wait_for_selector("#tour", state="hidden")
+
+
 def main():
     URLS_FILE.unlink(missing_ok=True)
     server = subprocess.Popen(
@@ -68,11 +81,20 @@ def main():
             browser = playwright.chromium.launch()
             page = browser.new_page(viewport={"width": 1280, "height": 860})
             page.goto(app)
+            skip_tour(page)
+
+            # Settings first: the admin token is saved there, and the
+            # Keys section then signs in with it.
+            page.click("#section-settings")
+            page.fill("#settings-admin-token", "capture-admin")
+            page.keyboard.press("Tab")
+            page.wait_for_timeout(400)
+            page.screenshot(path=str(OUT / "settings.png"), full_page=True)
+            print("wrote settings.png")
 
             # The Keys dashboard, signed in, with one key created.
-            page.click("#tab-keys")
-            page.fill("#admin-token-input", "capture-admin")
-            page.click("#signin-submit")
+            page.click("#section-keys")
+            page.click("#keys-signin")
             page.wait_for_selector("#keys-signed-in:not([hidden])")
             page.fill("#key-name-input", "Production")
             page.click("#key-create-submit")
@@ -82,6 +104,7 @@ def main():
             print("wrote dashboard-keys.png")
 
             # A finished scrape of the fixture article.
+            page.click("#section-play")
             page.click("#tab-scrape")
             page.fill("#url-input", fixture + "/article")
             page.click("#submit-button")
@@ -102,7 +125,15 @@ def main():
             page.screenshot(path=str(OUT / "crawl-view.png"))
             print("wrote crawl-view.png")
 
+            # The same crawl, listed in the Jobs section.
+            page.click("#section-jobs")
+            poll_text(page, "#jobs-output", "done")
+            page.wait_for_timeout(300)
+            page.screenshot(path=str(OUT / "jobs.png"), full_page=True)
+            print("wrote jobs.png")
+
             # The schema builder, with a finished extraction under it.
+            page.click("#section-play")
             page.click("#tab-extract")
             page.fill("#extract-url-input", fixture + "/product")
             # Reduce the builder's starting fields to one row (the
@@ -124,6 +155,15 @@ def main():
             page.screenshot(path=str(OUT / "schema-builder.png"))
             print("wrote schema-builder.png")
 
+            # The dark theme over a finished scrape.
+            page.click("#tab-scrape")
+            page.click("#theme-toggle")
+            page.wait_for_timeout(400)
+            page.locator("#output").scroll_into_view_if_needed()
+            page.wait_for_timeout(300)
+            page.screenshot(path=str(OUT / "dark-mode.png"))
+            print("wrote dark-mode.png")
+
             # The recording: one scrape, run at reading pace.
             VIDEO_DIR.mkdir(parents=True, exist_ok=True)
             context = browser.new_context(
@@ -133,6 +173,7 @@ def main():
             )
             video_page = context.new_page()
             video_page.goto(app)
+            skip_tour(video_page)
             video_page.wait_for_timeout(800)
             video_page.type("#url-input", fixture + "/article", delay=45)
             video_page.wait_for_timeout(400)
