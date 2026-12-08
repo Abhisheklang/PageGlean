@@ -242,6 +242,48 @@ export function registerJobRoutes(app: Express, deps: JobRoutesDeps): void {
         ...(job.deliveries.length > 0 ? { deliveries: job.deliveries } : {}),
       });
     });
+    // Streams the job's results as newline delimited JSON while it
+    // runs: one line per finished page or failure, in the order they
+    // completed, and a final summary line when the job ends. The
+    // connection is the subscription; when the caller goes away the
+    // polling stops with it.
+    app.get(`/api/${kind}/:id/stream`, (request: Request, response: Response) => {
+      const job = store.get(String(request.params.id ?? ''), kind);
+      if (!job) {
+        jobNotFound(response, kind);
+        return;
+      }
+      response.status(200);
+      response.setHeader('Content-Type', 'application/x-ndjson');
+      response.setHeader('Cache-Control', 'no-store');
+      response.flushHeaders();
+      let sentPages = 0;
+      let sentFailures = 0;
+      let closed = false;
+      const timer = setInterval(() => {
+        if (closed) return;
+        while (sentPages < job.pages.length) {
+          const page = job.pages[sentPages];
+          sentPages += 1;
+          response.write(`${JSON.stringify({ type: 'page', page })}\n`);
+        }
+        while (sentFailures < job.failures.length) {
+          const failure = job.failures[sentFailures];
+          sentFailures += 1;
+          response.write(`${JSON.stringify({ type: 'failure', failure })}\n`);
+        }
+        if (job.status === 'done' || job.status === 'failed' || job.status === 'cancelled') {
+          response.write(`${JSON.stringify({ type: 'summary', summary: summarizeJob(job) })}\n`);
+          clearInterval(timer);
+          response.end();
+        }
+      }, 100);
+      timer.unref();
+      request.on('close', () => {
+        closed = true;
+        clearInterval(timer);
+      });
+    });
     app.delete(`/api/${kind}/:id`, (request: Request, response: Response) => {
       const job = store.get(String(request.params.id ?? ''), kind);
       if (!job) {
@@ -256,6 +298,9 @@ export function registerJobRoutes(app: Express, deps: JobRoutesDeps): void {
       });
       response.json(summarizeJob(job));
     });
+    app.all(`/api/${kind}/:id/stream`, (request: Request, response: Response) =>
+      methodNotAllowed(request, response, 'GET', ''),
+    );
     app.all(`/api/${kind}/:id`, (request: Request, response: Response) =>
       methodNotAllowed(request, response, 'GET, DELETE', ''),
     );
