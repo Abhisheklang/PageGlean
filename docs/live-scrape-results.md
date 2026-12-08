@@ -4,14 +4,14 @@ Measured on 2026-12-08 by running `npm run live-check` against the public web fr
 
 | Page | Outcome | Engine | HTTP status | Quality score | Text characters | Raw HTML tokens (est.) | Markdown tokens (est.) | Tokens saved | Time (ms) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| https://en.wikipedia.org/wiki/Web_scraping | ok | fetch | 200 | 86 | 28638 | 61969 | 15584 | 74.9% | 2885 |
-| https://developer.mozilla.org/en-US/docs/Web/JavaScript | ok | fetch | 200 | 86 | 5868 | 51583 | 2916 | 94.3% | 1129 |
-| https://www.rfc-editor.org/rfc/rfc9110.html | ok | fetch | 200 | 95 | 428907 | 296225 | 140528 | 52.6% | 2152 |
-| https://nodejs.org/en/learn/getting-started/introduction-to-nodejs | ok | fetch | 200 | 97 | 4038 | 22787 | 1137 | 95% | 1525 |
+| https://en.wikipedia.org/wiki/Web_scraping | ok | fetch | 200 | 86 | 28638 | 61971 | 15584 | 74.9% | 3276 |
+| https://developer.mozilla.org/en-US/docs/Web/JavaScript | ok | fetch | 200 | 86 | 5868 | 51583 | 2916 | 94.3% | 1693 |
+| https://www.rfc-editor.org/rfc/rfc9110.html | ok | fetch | 200 | 95 | 428907 | 296225 | 140528 | 52.6% | 2465 |
+| https://nodejs.org/en/learn/getting-started/introduction-to-nodejs | ok | fetch | 200 | 97 | 4038 | 22787 | 1137 | 95% | 1571 |
 | https://example.com/ | ok, with warnings: The plain fetch returned only 156 characters of text, and the browser render failed, so the result below may be incomplete. Renderer said: The browser could not render this page (Error: Page.goto: net::ERR_TUNNEL_CONNECTION_FAILED at https://example.com/
 Call log:
   - navigating to "https://example.com/", waiting until "networkidle"
-). The site may be down or may be blocking browsers. | fetch | 200 | 10 | 156 | 145 | 39 | 73.1% | 3138 |
+). The site may be down or may be blocking browsers. | fetch | 200 | 10 | 156 | 145 | 39 | 73.1% | 3141 |
 
 Notes:
 
