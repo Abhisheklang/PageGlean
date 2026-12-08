@@ -6,12 +6,11 @@ import { startFixtureServer, type FixtureServer } from './fixtureServer.js';
 import { listenApp, postJson, testConfig, type RunningApp } from './helpers.js';
 
 const execFileAsync = promisify(execFile);
-const home = process.env.HOME ?? '';
-const PW_PYTHON = `${home}/workspace/tools/pwenv/bin/python`;
+const RENDERER_PYTHON = process.env.PAGEGLEAN_RENDERER_PYTHON ?? 'python3';
 
 async function rendererAvailable(): Promise<boolean> {
   try {
-    await execFileAsync(PW_PYTHON, ['-c', 'import playwright'], { timeout: 15000 });
+    await execFileAsync(RENDERER_PYTHON, ['-c', 'import playwright'], { timeout: 15000 });
     return true;
   } catch {
     return false;
@@ -32,7 +31,7 @@ afterAll(async () => {
 
 function browserService(): ScrapeService {
   return new ScrapeService(
-    testConfig({ allowPrivateAddresses: true, rendererPython: PW_PYTHON }),
+    testConfig({ allowPrivateAddresses: true, rendererPython: RENDERER_PYTHON }),
   );
 }
 

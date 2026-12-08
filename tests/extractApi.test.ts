@@ -8,8 +8,7 @@ import { startFixtureServer, type FixtureServer } from './fixtureServer.js';
 import { listenApp, postJson, testConfig, type RunningApp } from './helpers.js';
 
 const execFileAsync = promisify(execFile);
-const home = process.env.HOME ?? '';
-const PW_PYTHON = `${home}/workspace/tools/pwenv/bin/python`;
+const RENDERER_PYTHON = process.env.PAGEGLEAN_RENDERER_PYTHON ?? 'python3';
 
 const productSchema = {
   type: 'object',
@@ -40,10 +39,10 @@ beforeAll(async () => {
   fixtures = await startFixtureServer();
   dataDir = await mkdtemp(path.join(tmpdir(), 'pageglean-extract-'));
   app = await listenApp(
-    testConfig({ allowPrivateAddresses: true, dataDir, rendererPython: PW_PYTHON }),
+    testConfig({ allowPrivateAddresses: true, dataDir, rendererPython: RENDERER_PYTHON }),
   );
   try {
-    await execFileAsync(PW_PYTHON, ['-c', 'import playwright'], { timeout: 15000 });
+    await execFileAsync(RENDERER_PYTHON, ['-c', 'import playwright'], { timeout: 15000 });
     browserReady = true;
   } catch {
     browserReady = false;
