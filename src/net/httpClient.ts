@@ -12,6 +12,19 @@ export interface FetchedPage {
   body: string;
 }
 
+// One entry per validation a fetch performs, reported to an optional
+// trace callback: the URL about to be fetched, which redirect hop it
+// is, and whether the address guard allowed it. Privacy mode uses this
+// to show a caller exactly which hosts a scrape contacted and what the
+// guard decided for each.
+export interface FetchTraceEntry {
+  url: string;
+  hop: number;
+  decision: 'allowed' | 'blocked';
+}
+
+export type FetchTrace = (entry: FetchTraceEntry) => void;
+
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 function proxyFor(url: URL, env: NodeJS.ProcessEnv): string | undefined {
@@ -128,6 +141,7 @@ export async function fetchGuarded(
   rawUrl: string,
   config: AppConfig,
   env: NodeJS.ProcessEnv = process.env,
+  trace?: FetchTrace,
 ): Promise<FetchedPage> {
   const deadline = Date.now() + config.fetchTimeoutMs;
   let current = rawUrl;
@@ -142,10 +156,12 @@ export async function fetchGuarded(
     } catch (error) {
       if (error instanceof ScrapeError) {
         error.logFields = { ...error.logFields, hop };
+        trace?.({ url: current, hop, decision: 'blocked' });
       }
       throw error;
     }
     const { url, addresses } = validated;
+    trace?.({ url: url.toString(), hop, decision: 'allowed' });
 
     const proxy = dispatcherFor(url, env);
     const binding = proxy ? undefined : addresses.length > 0 ? bindingDispatcher(addresses) : undefined;

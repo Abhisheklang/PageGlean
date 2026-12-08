@@ -17,6 +17,7 @@ import {
   requestIdOf,
   sourceKey,
 } from './routes/shared.js';
+import { browserActionsSchema } from './render/actions.js';
 import { ScrapeService } from './scrape/service.js';
 import { SearchService } from './search/search.js';
 import { securityHeaders } from './security/headers.js';
@@ -33,6 +34,10 @@ const scrapeRequest = z
       .string({ required_error: 'Send a JSON body with a url field.' })
       .min(1, 'The url field is empty. Send a full web address.')
       .max(4096, 'The url is longer than 4096 characters. Send a shorter address.'),
+    actions: browserActionsSchema.optional(),
+    includeScreenshot: z.boolean().optional(),
+    privacyMode: z.boolean().optional(),
+    format: z.enum(['citations']).optional(),
   })
   .strict();
 
@@ -146,7 +151,8 @@ export function createApp(config: AppConfig): express.Express {
         logEvent('warn', 'validation_failed', { requestId, path: request.path });
         throw new ScrapeError('INVALID_REQUEST', describeIssues(parsed.error));
       }
-      const result = await service.scrape(parsed.data.url);
+      const { url, ...options } = parsed.data;
+      const result = await service.scrape(url, options);
       response.json(result);
     } catch (error) {
       next(error);

@@ -331,16 +331,14 @@ export const ACTIONS_HTML = `<!doctype html>
     <input id="name-input" type="text"></p>
     <p id="echo"></p>
     <p><button id="reveal-btn" type="button">Show the door code</button></p>
-    <div id="secret" hidden>
-      <p>The door code is FJORD-7. It changes every Friday, and the new code is put behind this same button each week.</p>
-    </div>
+    <div id="secret"></div>
     <p>The rest of this page is ordinary reading matter, kept here so the page has the weight of a real one. Members use the area to check the rota, read the notices that did not fit on the harbour board, and leave messages for the night keeper, who reads them all before the lamps are lit and answers the ones that need an answer by morning.</p>
     <p>Nothing else on this page moves. The button and the box are the whole machine, and a scraper that clicks and types will find both of the things they guard.</p>
   </article>
 </main>
 <script>
   document.getElementById('reveal-btn').addEventListener('click', function () {
-    document.getElementById('secret').hidden = false;
+    document.getElementById('secret').innerHTML = '<p>The door code is FJORD-7. It changes every Friday, and the new code is put behind this same button each week.</p>';
   });
   document.getElementById('name-input').addEventListener('input', function (event) {
     document.getElementById('echo').textContent = 'Hello, ' + event.target.value + '.';
