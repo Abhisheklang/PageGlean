@@ -17,10 +17,12 @@ ENV PAGEGLEAN_RENDERER_PYTHON=/opt/venv/bin/python
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends python3 python3-venv ca-certificates \
-  && python3 -m venv /opt/venv \
-  && /opt/venv/bin/pip install --no-cache-dir playwright \
-  && /opt/venv/bin/playwright install --with-deps chromium \
   && rm -rf /var/lib/apt/lists/*
+
+RUN python3 -m venv /opt/venv \
+  && /opt/venv/bin/pip install --no-cache-dir playwright
+
+RUN /opt/venv/bin/playwright install --with-deps chromium
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
