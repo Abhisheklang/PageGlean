@@ -53,6 +53,8 @@ curl -X POST http://localhost:3000/api/scrape \
 
 The response is JSON. The fields are described in the next section. A worked example with real output from a test run is in [docs/live-scrape-results.md](docs/live-scrape-results.md).
 
+The body must be a JSON object with only the url field, at most 32 KB. Bodies with extra fields are refused with a 400. Errors are JSON too, with a code, a message written for the person calling, and a request ID that matches the X-Request-Id response header.
+
 The web page at / does the same thing in a browser: paste a URL and read the markdown and the receipt.
 
 ## What a scrape returns
@@ -70,7 +72,10 @@ The web page at / does the same thing in a browser: paste a URL and read the mar
 
 ## Safety and politeness
 
-- PageGlean refuses to fetch private, loopback, link-local and other reserved network addresses, and it checks the address again after every redirect. This guard matters because a scraping tool fetches URLs that other people supply.
+- PageGlean refuses to fetch private, loopback, link-local and other reserved network addresses, including the translated forms that hide an IPv4 address inside an IPv6 one, and it checks the address again after every redirect. This guard matters because a scraping tool fetches URLs that other people supply.
+- When it connects directly, it connects only to the addresses that passed that check. The hostname is still used for the Host header and for TLS, so certificates are verified against the real name, but a DNS answer that changes after the check is never used.
+- The browser renderer applies the same address policy to every request the browser makes: the starting page, redirects inside the browser, and subresources such as scripts and images.
+- Callers are limited as well: at most 8 scrapes run at once and at most 60 requests a minute are accepted from one source address. Past either limit the API answers 429 with a Retry-After header.
 - It reads each site's robots.txt and refuses paths the site disallows for its user agent.
 - It spaces out requests to the same host instead of sending them all at once. The default gap is 250 milliseconds and can be changed.
 - Its user agent names itself honestly: `PageGlean/0.1 (+https://github.com/Abhisheklang/PageGlean)`.
@@ -82,11 +87,15 @@ All configuration is through environment variables.
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `PORT` | `3000` | Port the server listens on. |
-| `PAGEGLEAN_ALLOW_PRIVATE` | unset | Set to `1` to allow fetching private and loopback addresses. This weakens the SSRF guard. It exists for local development and tests, and should stay unset in production. |
+| `PAGEGLEAN_ALLOW_PRIVATE` | unset | Set to `1` to allow fetching private and loopback addresses. This turns the address guard off. It exists for local development and tests, and should stay unset in production. |
+| `PAGEGLEAN_ALLOW_BENCHMARKING` | unset | Set to `1` to allow the benchmarking range 198.18.0.0/15, which the guard otherwise refuses like every other reserved range. This exists for networks whose DNS answers public names with placeholder addresses from that range. Leave it unset unless your network works that way. |
 | `PAGEGLEAN_HOST_MIN_INTERVAL_MS` | `250` | Minimum gap between requests to the same host, in milliseconds. |
 | `PAGEGLEAN_MIN_TEXT_CHARS` | `200` | Extracted text shorter than this triggers a browser render. |
-| `PAGEGLEAN_FETCH_TIMEOUT_MS` | `20000` | Timeout for one HTTP fetch, in milliseconds. |
+| `PAGEGLEAN_FETCH_TIMEOUT_MS` | `20000` | Total time budget for one fetch, including every redirect and the body download, in milliseconds. |
 | `PAGEGLEAN_BROWSER_TIMEOUT_MS` | `30000` | Timeout for one browser render, in milliseconds. |
+| `PAGEGLEAN_MAX_CONCURRENT_SCRAPES` | `8` | How many scrapes may run at the same time. Requests past the cap get a 429. |
+| `PAGEGLEAN_RATE_LIMIT_MAX` | `60` | Requests accepted from one source address inside the rate window. Requests past the limit get a 429. |
+| `PAGEGLEAN_RATE_LIMIT_WINDOW_MS` | `60000` | The rate window length, in milliseconds. |
 | `PAGEGLEAN_RENDERER_PYTHON` | `python3` | Python executable used for the browser render helper. |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | unset | When set, fetches to public sites go through the proxy. Hosts listed in `NO_PROXY` are fetched directly. |
 
@@ -106,8 +115,8 @@ Version 0.1 is a single-page scraper. The honest limits:
 
 - No crawling, site mapping, search or batch jobs yet. Those are later versions.
 - No API keys or accounts. Anyone who can reach the server can use it, so do not expose it to the open internet without your own access control in front of it.
-- The address guard resolves a hostname and checks the answers, then the fetch resolves the name again. A hostname whose answers change between the two lookups (DNS rebinding) is not fully defended against in this version.
-- The browser render checks the starting URL with the same guard, but a page that redirects inside the browser to a private address is not re-checked in this version.
+- When a proxy is configured, the proxy resolves hostnames itself, so the connect-to-checked-addresses step cannot apply to proxied fetches. The guard still checks the answers the local resolver returns for the name.
+- Inside the browser renderer, each request is checked before it is sent, but Chromium resolves the name again when it connects, so the renderer cannot be pinned to the checked addresses the way the plain fetcher is.
 - Sites that block bots or require a login will often return little or nothing. PageGlean reports what it got, with the quality score and warnings, instead of pretending otherwise.
 - PDF and document URLs are not handled yet.
 
