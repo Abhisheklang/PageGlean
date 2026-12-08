@@ -2,16 +2,37 @@
 
 Measured on 2026-12-08 by running `npm run live-check` against the public web from the development machine. Token counts are estimates at four characters per token. Times include the robots.txt read and the per-host wait, so they are end-to-end scrape times, not bare download times.
 
+## Single page scrapes
+
 | Page | Outcome | Engine | HTTP status | Quality score | Text characters | Raw HTML tokens (est.) | Markdown tokens (est.) | Tokens saved | Time (ms) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| https://en.wikipedia.org/wiki/Web_scraping | ok | fetch | 200 | 86 | 28638 | 61971 | 15584 | 74.9% | 3276 |
-| https://developer.mozilla.org/en-US/docs/Web/JavaScript | ok | fetch | 200 | 86 | 5868 | 51583 | 2916 | 94.3% | 1693 |
-| https://www.rfc-editor.org/rfc/rfc9110.html | ok | fetch | 200 | 95 | 428907 | 296225 | 140528 | 52.6% | 2465 |
-| https://nodejs.org/en/learn/getting-started/introduction-to-nodejs | ok | fetch | 200 | 97 | 4038 | 22787 | 1137 | 95% | 1571 |
-| https://example.com/ | ok, with warnings: The plain fetch returned only 156 characters of text, and the browser render failed, so the result below may be incomplete. Renderer said: The browser could not render this page (Error: Page.goto: net::ERR_TUNNEL_CONNECTION_FAILED at https://example.com/
-Call log:
-  - navigating to "https://example.com/", waiting until "networkidle"
-). The site may be down or may be blocking browsers. | fetch | 200 | 10 | 156 | 145 | 39 | 73.1% | 3141 |
+| https://en.wikipedia.org/wiki/Web_scraping | ok | fetch | 200 | 86 | 28638 | 61966 | 15584 | 74.9% | 2444 |
+| https://developer.mozilla.org/en-US/docs/Web/JavaScript | ok | fetch | 200 | 86 | 5868 | 51583 | 2916 | 94.3% | 1404 |
+| https://www.rfc-editor.org/rfc/rfc9110.html | ok | fetch | 200 | 95 | 428907 | 296225 | 140528 | 52.6% | 2422 |
+| https://nodejs.org/en/learn/getting-started/introduction-to-nodejs | ok | fetch | 200 | 97 | 4038 | 22787 | 1137 | 95% | 1572 |
+| https://example.com/ | ok, with warnings: The plain fetch returned only 156 characters of text, and the browser render failed, so the result below may be incomplete. Renderer said: The browser could not render this page (Playwright is not installed for this Python. Install it with: pip install playwright, then run: playwright install chromium). The site may be down or may be blocking browsers. | fetch | 200 | 10 | 156 | 145 | 39 | 73.1% | 1401 |
+
+## Crawl of https://en.wikipedia.org/wiki/Web_scraping (maxPages 4, maxDepth 1)
+
+- Pages scraped: 4 (https://en.wikipedia.org/wiki/Web_scraping, https://en.wikipedia.org/wiki/Main_Page, https://en.wikipedia.org/wiki/Wikipedia:Contents, https://en.wikipedia.org/wiki/Portal:Current_events)
+- Failures: 0
+- URLs discovered: 239
+- Note: The crawl stopped at the page limit of 4. Raise maxPages to crawl more of the site.
+- Time: 3342 ms
+
+## Map of https://developer.mozilla.org/ (limit 50)
+
+- URLs returned: 50 (50 from the sitemap, 0 from walking links)
+- Truncated at the limit of 50: yes
+- First URLs: https://developer.mozilla.org/en-US/, https://developer.mozilla.org/en-US/404, https://developer.mozilla.org/en-US/about, https://developer.mozilla.org/en-US/advertising, https://developer.mozilla.org/en-US/blog/
+- Time: 9538 ms
+
+## Batch of three pages
+
+- Pages scraped: 3 of 3 in 3431 ms
+- ok: https://example.com/ (HTTP 200, 156 markdown characters)
+- ok: https://nodejs.org/en/learn/getting-started/introduction-to-nodejs (HTTP 200, 4546 markdown characters)
+- ok: https://www.rfc-editor.org/rfc/rfc9110.html (HTTP 200, 562112 markdown characters)
 
 Notes:
 
