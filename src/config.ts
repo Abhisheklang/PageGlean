@@ -1,0 +1,37 @@
+export const VERSION = '0.1.0';
+export const USER_AGENT = 'PageGlean/0.1 (+https://github.com/Abhisheklang/PageGlean)';
+
+export interface AppConfig {
+  port: number;
+  userAgent: string;
+  allowPrivateAddresses: boolean;
+  hostMinIntervalMs: number;
+  minTextChars: number;
+  fetchTimeoutMs: number;
+  browserTimeoutMs: number;
+  rendererPython: string;
+  maxRedirects: number;
+  maxBodyBytes: number;
+}
+
+function readInt(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+  const raw = env[name];
+  if (raw === undefined) return fallback;
+  const value = Number.parseInt(raw, 10);
+  return Number.isFinite(value) && value >= 0 ? value : fallback;
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
+  return {
+    port: readInt(env, 'PORT', 3000),
+    userAgent: USER_AGENT,
+    allowPrivateAddresses: env.PAGEGLEAN_ALLOW_PRIVATE === '1',
+    hostMinIntervalMs: readInt(env, 'PAGEGLEAN_HOST_MIN_INTERVAL_MS', 250),
+    minTextChars: readInt(env, 'PAGEGLEAN_MIN_TEXT_CHARS', 200),
+    fetchTimeoutMs: readInt(env, 'PAGEGLEAN_FETCH_TIMEOUT_MS', 20000),
+    browserTimeoutMs: readInt(env, 'PAGEGLEAN_BROWSER_TIMEOUT_MS', 30000),
+    rendererPython: env.PAGEGLEAN_RENDERER_PYTHON || 'python3',
+    maxRedirects: 5,
+    maxBodyBytes: 10 * 1024 * 1024,
+  };
+}
