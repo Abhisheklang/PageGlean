@@ -10,21 +10,82 @@
 <body>
 <main>
   <h1>PageGlean</h1>
-  <p class="lede">PageGlean turns a web page into clean markdown. Paste a URL below and it fetches the page, removes the navigation, footers and banners, and shows the content with a receipt: how long it took, which engine did the work, and how many tokens the markdown uses compared with the raw HTML.</p>
+  <p class="lede">PageGlean turns web pages into clean markdown. Scrape one page, crawl a site, map its URLs, or run a list of pages as one batch. Each result comes with a receipt: how long it took, which engine did the work, and how many tokens the markdown uses compared with the raw HTML.</p>
 
-  <form id="scrape-form">
-    <div class="field">
-      <label for="url-input">Web page address</label>
-      <input type="url" id="url-input" name="url" placeholder="https://example.com/article" required>
-    </div>
-    <button type="submit" id="submit-button">Scrape</button>
-  </form>
-  <p class="status" id="status" role="status"></p>
-  <div id="output"></div>
+  <div class="tabs" role="tablist" aria-label="PageGlean modes">
+    <button type="button" role="tab" id="tab-scrape" aria-controls="panel-scrape" aria-selected="true">Scrape</button>
+    <button type="button" role="tab" id="tab-crawl" aria-controls="panel-crawl" aria-selected="false">Crawl</button>
+    <button type="button" role="tab" id="tab-map" aria-controls="panel-map" aria-selected="false">Map</button>
+    <button type="button" role="tab" id="tab-batch" aria-controls="panel-batch" aria-selected="false">Batch</button>
+  </div>
+
+  <section id="panel-scrape" role="tabpanel" aria-labelledby="tab-scrape">
+    <form id="scrape-form">
+      <div class="field">
+        <label for="url-input">Web page address</label>
+        <input type="url" id="url-input" name="url" placeholder="https://example.com/article" required>
+      </div>
+      <button type="submit" id="submit-button">Scrape</button>
+    </form>
+    <p class="status" id="status" role="status"></p>
+    <div id="output"></div>
+  </section>
+
+  <section id="panel-crawl" role="tabpanel" aria-labelledby="tab-crawl" hidden>
+    <form id="crawl-form">
+      <div class="field">
+        <label for="crawl-url-input">Site address to start from</label>
+        <input type="url" id="crawl-url-input" name="url" placeholder="https://example.com/" required>
+      </div>
+      <div class="field field-small">
+        <label for="crawl-max-pages">Maximum pages</label>
+        <input type="number" id="crawl-max-pages" name="maxPages" min="1" max="100" value="10">
+      </div>
+      <div class="field field-small">
+        <label for="crawl-max-depth">Maximum depth</label>
+        <input type="number" id="crawl-max-depth" name="maxDepth" min="0" max="5" value="2">
+      </div>
+      <div class="field field-check">
+        <input type="checkbox" id="crawl-external" name="allowExternalLinks">
+        <label for="crawl-external">Follow links to other sites</label>
+      </div>
+      <button type="submit" id="crawl-submit">Crawl</button>
+    </form>
+    <p class="status" id="crawl-status" role="status"></p>
+    <div id="crawl-output"></div>
+  </section>
+
+  <section id="panel-map" role="tabpanel" aria-labelledby="tab-map" hidden>
+    <form id="map-form">
+      <div class="field">
+        <label for="map-url-input">Site address</label>
+        <input type="url" id="map-url-input" name="url" placeholder="https://example.com/" required>
+      </div>
+      <div class="field field-small">
+        <label for="map-limit">Maximum URLs</label>
+        <input type="number" id="map-limit" name="limit" min="1" max="5000" value="1000">
+      </div>
+      <button type="submit" id="map-submit">Map</button>
+    </form>
+    <p class="status" id="map-status" role="status"></p>
+    <div id="map-output"></div>
+  </section>
+
+  <section id="panel-batch" role="tabpanel" aria-labelledby="tab-batch" hidden>
+    <form id="batch-form">
+      <div class="field">
+        <label for="batch-urls-input">Web page addresses, one per line (at most 50)</label>
+        <textarea id="batch-urls-input" name="urls" rows="6" placeholder="https://example.com/one&#10;https://example.com/two" required></textarea>
+      </div>
+      <button type="submit" id="batch-submit">Run batch</button>
+    </form>
+    <p class="status" id="batch-status" role="status"></p>
+    <div id="batch-output"></div>
+  </section>
 
   <hr class="rule">
   <footer>
-    <p>The same scrape is available as an API: POST /api/scrape with a JSON body holding a url field. PageGlean reads each site's robots.txt, spaces out requests to a host, and refuses private and reserved network addresses. Source and documentation: <a href="https://github.com/Abhisheklang/PageGlean">github.com/Abhisheklang/PageGlean</a>.</p>
+    <p>The same work is available as an API: POST /api/scrape, /api/crawl, /api/map, /api/batch, /api/search and /api/parse, with stored scrapes under GET /api/snapshots. PageGlean reads each site's robots.txt, spaces out requests to a host, and refuses private and reserved network addresses. Source and documentation: <a href="https://github.com/Abhisheklang/PageGlean">github.com/Abhisheklang/PageGlean</a>.</p>
   </footer>
 </main>
 

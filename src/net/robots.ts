@@ -35,15 +35,22 @@ export class RobotsCache {
     }
   }
 
-  async assertAllowed(url: URL): Promise<void> {
+  // Answers whether this user agent may fetch the URL, without throwing.
+  // The map and crawl code use it to filter URL lists, where a disallowed
+  // entry is skipped rather than treated as an error.
+  async isAllowed(url: URL): Promise<boolean> {
     const origin = url.origin;
     let entry = this.entries.get(origin);
     if (!entry || entry.expiresAt < Date.now()) {
       entry = { robot: await this.load(origin), expiresAt: Date.now() + SUCCESS_TTL_MS };
       this.entries.set(origin, entry);
     }
-    const allowed = entry.robot.isAllowed(url.toString(), this.config.userAgent);
-    if (allowed === false) {
+    return entry.robot.isAllowed(url.toString(), this.config.userAgent) !== false;
+  }
+
+  async assertAllowed(url: URL): Promise<void> {
+    const allowed = await this.isAllowed(url);
+    if (!allowed) {
       throw new ScrapeError(
         'ROBOTS_DISALLOWED',
         `The robots.txt for ${url.hostname} disallows this path for PageGlean, so it was not fetched. Respect the site's rules, or ask the site owner for permission.`,
