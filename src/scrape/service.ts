@@ -6,6 +6,7 @@ import { fetchGuarded } from '../net/httpClient.js';
 import { HostLimiter } from '../net/hostLimiter.js';
 import { RobotsCache } from '../net/robots.js';
 import { renderWithBrowser } from '../render/browserEngine.js';
+import type { SnapshotStore } from '../snapshots/store.js';
 
 export interface QualityReport {
   score: number;
@@ -31,6 +32,9 @@ export interface ScrapeResult {
   };
   fetchTimeMs: number;
   warnings: string[];
+  // Set when the snapshot archive stored this scrape. Absent when the
+  // archive is disabled or full.
+  snapshotId?: string;
 }
 
 // The score is a rough guide built from the two measurements under it:
@@ -48,7 +52,10 @@ export class ScrapeService {
   private readonly robots: RobotsCache;
   private readonly limiter: HostLimiter;
 
-  constructor(private readonly config: AppConfig) {
+  constructor(
+    private readonly config: AppConfig,
+    private readonly snapshots?: SnapshotStore,
+  ) {
     this.robots = new RobotsCache(config);
     this.limiter = new HostLimiter(config.hostMinIntervalMs);
   }
@@ -78,7 +85,10 @@ export class ScrapeService {
     let rawHtml = fetched.body;
     let escalated = false;
 
-    if (extracted.textLength < this.config.minTextChars) {
+    // An error response (a 404 page, say) is reported as it stands.
+    // Rendering it in a browser would only dress the error page up, and
+    // the caller needs the real status more than a prettier error body.
+    if (extracted.textLength < this.config.minTextChars && status < 400) {
       try {
         const rendered = await renderWithBrowser(fetched.finalUrl, this.config);
         const renderedExtract = extractContent(rendered.html, rendered.finalUrl);
@@ -103,6 +113,40 @@ export class ScrapeService {
     const savedPercent =
       rawTokens > 0 ? Math.round((1 - markdownTokens / rawTokens) * 1000) / 10 : 0;
 
+    const quality = {
+      score: qualityScore(extracted.textLength, extracted.linkDensity),
+      textLength: extracted.textLength,
+      linkDensity: extracted.linkDensity,
+      escalatedToBrowser: escalated,
+    };
+
+    // Every successful scrape is archived when a snapshot store is
+    // attached. Archiving never fails a scrape: a full or unwritable
+    // archive becomes a warning on the result instead.
+    let snapshotId: string | undefined;
+    if (this.snapshots) {
+      try {
+        const saved = await this.snapshots.save({
+          url: finalUrl,
+          requestedUrl: rawUrl,
+          status,
+          engine,
+          qualityScore: quality.score,
+          html: rawHtml,
+          markdown: extracted.markdown,
+        });
+        if (saved) {
+          snapshotId = saved.id;
+        } else {
+          warnings.push(
+            'This scrape was not saved to the snapshot archive because the archive reached its size limit. The README section on the snapshot archive says how to clear it.',
+          );
+        }
+      } catch {
+        warnings.push('This scrape could not be saved to the snapshot archive.');
+      }
+    }
+
     return {
       url: rawUrl,
       finalUrl,
@@ -112,12 +156,7 @@ export class ScrapeService {
       markdown: extracted.markdown,
       links: extracted.links,
       engine,
-      quality: {
-        score: qualityScore(extracted.textLength, extracted.linkDensity),
-        textLength: extracted.textLength,
-        linkDensity: extracted.linkDensity,
-        escalatedToBrowser: escalated,
-      },
+      quality,
       tokens: {
         rawHtml: rawTokens,
         markdown: markdownTokens,
@@ -125,6 +164,7 @@ export class ScrapeService {
       },
       fetchTimeMs: Date.now() - startedAt,
       warnings,
+      ...(snapshotId ? { snapshotId } : {}),
     };
   }
 }

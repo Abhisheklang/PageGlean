@@ -1,12 +1,18 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { loadConfig } from '../src/config.js';
+import { runCrawl } from '../src/crawl/crawler.js';
+import { JobStore } from '../src/jobs/store.js';
+import { runBatch } from '../src/jobs/work.js';
+import { MapService } from '../src/map/siteMap.js';
 import { ScrapeService } from '../src/scrape/service.js';
 
-// Scrapes a fixed set of public pages and writes the measured results to
-// docs/live-scrape-results.md. Every number in that file comes from a run
-// of this script; nothing is typed in by hand. A page that fails is
-// recorded as a failure with the error message, not dropped from the list.
+// Scrapes a fixed set of public pages and exercises the crawl, map and
+// batch modes against real sites, writing the measured results to
+// docs/live-scrape-results.md. Every number in that file comes from a
+// run of this script; nothing is typed in by hand. A page or mode that
+// fails is recorded as a failure with the error message, not dropped
+// from the list.
 
 const URLS = [
   'https://en.wikipedia.org/wiki/Web_scraping',
@@ -67,11 +73,70 @@ async function main(): Promise<void> {
     }
   }
 
+  // Crawl: a shallow crawl of the Wikipedia article, following links on
+  // the same host only.
+  console.log('crawling https://en.wikipedia.org/wiki/Web_scraping');
+  const store = new JobStore(config.jobTtlMs, config.maxStoredJobs);
+  const crawlJob = store.create('crawl', 'https://en.wikipedia.org/wiki/Web_scraping');
+  const crawlStarted = Date.now();
+  await runCrawl(crawlJob, service, config, 'https://en.wikipedia.org/wiki/Web_scraping', {
+    maxPages: 4,
+    maxDepth: 1,
+    includePatterns: [],
+    excludePatterns: [],
+    allowExternalLinks: false,
+  });
+  const crawlMs = Date.now() - crawlStarted;
+  const crawlLines = [
+    `- Pages scraped: ${crawlJob.pages.length} (${crawlJob.pages.map((page) => page.url).join(', ') || 'none'})`,
+    `- Failures: ${crawlJob.failures.length}${crawlJob.failures.length > 0 ? ` (${crawlJob.failures.map((f) => `${f.url}: ${f.code}`).join('; ')})` : ''}`,
+    `- URLs discovered: ${crawlJob.totalDiscovered}`,
+    `- Note: ${crawlJob.note ?? 'the crawl ended because the queue ran out'}`,
+    `- Time: ${crawlMs} ms`,
+  ];
+
+  // Map: MDN, which publishes a sitemap, with a modest limit.
+  console.log('mapping https://developer.mozilla.org/');
+  const mapService = new MapService(config);
+  const mapStarted = Date.now();
+  let mapLines: string[];
+  try {
+    const outcome = await mapService.map('https://developer.mozilla.org/', 50);
+    mapLines = [
+      `- URLs returned: ${outcome.count} (${outcome.fromSitemap} from the sitemap, ${outcome.fromWalk} from walking links)`,
+      `- Truncated at the limit of 50: ${outcome.truncated ? 'yes' : 'no'}`,
+      `- First URLs: ${outcome.urls.slice(0, 5).join(', ')}`,
+      `- Time: ${Date.now() - mapStarted} ms`,
+    ];
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    mapLines = [`- failed: ${detail}`];
+  }
+
+  // Batch: three known pages as one job.
+  console.log('running a batch of three pages');
+  const batchJob = store.create('batch');
+  const batchStarted = Date.now();
+  await runBatch(batchJob, service, [
+    'https://example.com/',
+    'https://nodejs.org/en/learn/getting-started/introduction-to-nodejs',
+    'https://www.rfc-editor.org/rfc/rfc9110.html',
+  ]);
+  const batchLines = [
+    `- Pages scraped: ${batchJob.pages.length} of 3 in ${Date.now() - batchStarted} ms`,
+    ...batchJob.pages.map(
+      (page) => `- ok: ${page.url} (HTTP ${page.status}, ${page.markdown.length} markdown characters)`,
+    ),
+    ...batchJob.failures.map((f) => `- failed: ${f.url}: ${f.code}: ${f.error}`),
+  ];
+
   const date = new Date().toISOString().slice(0, 10);
   const lines: string[] = [
     '# Live scrape results',
     '',
     `Measured on ${date} by running \`npm run live-check\` against the public web from the development machine. Token counts are estimates at four characters per token. Times include the robots.txt read and the per-host wait, so they are end-to-end scrape times, not bare download times.`,
+    '',
+    '## Single page scrapes',
     '',
     '| Page | Outcome | Engine | HTTP status | Quality score | Text characters | Raw HTML tokens (est.) | Markdown tokens (est.) | Tokens saved | Time (ms) |',
     '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
@@ -79,6 +144,18 @@ async function main(): Promise<void> {
       (row) =>
         `| ${row.url} | ${row.outcome} | ${row.engine} | ${row.status} | ${row.qualityScore} | ${row.textLength} | ${row.rawTokens} | ${row.markdownTokens} | ${row.savedPercent}% | ${row.timeMs} |`,
     ),
+    '',
+    '## Crawl of https://en.wikipedia.org/wiki/Web_scraping (maxPages 4, maxDepth 1)',
+    '',
+    ...crawlLines,
+    '',
+    '## Map of https://developer.mozilla.org/ (limit 50)',
+    '',
+    ...mapLines,
+    '',
+    '## Batch of three pages',
+    '',
+    ...batchLines,
     '',
     'Notes:',
     '',

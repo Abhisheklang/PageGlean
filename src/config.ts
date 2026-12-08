@@ -16,6 +16,14 @@ export interface AppConfig {
   maxConcurrentScrapes: number;
   rateLimitMax: number;
   rateLimitWindowMs: number;
+  maxConcurrentJobs: number;
+  jobTtlMs: number;
+  maxStoredJobs: number;
+  dataDir: string;
+  snapshotsEnabled: boolean;
+  snapshotMaxBytes: number;
+  parseMaxBytes: number;
+  searchBaseUrl: string;
 }
 
 function readInt(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
@@ -41,5 +49,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     maxConcurrentScrapes: readInt(env, 'PAGEGLEAN_MAX_CONCURRENT_SCRAPES', 8),
     rateLimitMax: readInt(env, 'PAGEGLEAN_RATE_LIMIT_MAX', 60),
     rateLimitWindowMs: readInt(env, 'PAGEGLEAN_RATE_LIMIT_WINDOW_MS', 60 * 1000),
+    maxConcurrentJobs: readInt(env, 'PAGEGLEAN_MAX_CONCURRENT_JOBS', 2),
+    jobTtlMs: readInt(env, 'PAGEGLEAN_JOB_TTL_MS', 30 * 60 * 1000),
+    maxStoredJobs: readInt(env, 'PAGEGLEAN_MAX_STORED_JOBS', 100),
+    dataDir: env.PAGEGLEAN_DATA_DIR || 'data',
+    snapshotsEnabled: env.PAGEGLEAN_SNAPSHOTS !== '0',
+    snapshotMaxBytes: readInt(env, 'PAGEGLEAN_SNAPSHOT_MAX_BYTES', 512 * 1024 * 1024),
+    parseMaxBytes: readInt(env, 'PAGEGLEAN_PARSE_MAX_BYTES', 10 * 1024 * 1024),
+    searchBaseUrl: env.PAGEGLEAN_SEARCH_BASE_URL || 'https://www.bing.com/search',
   };
 }

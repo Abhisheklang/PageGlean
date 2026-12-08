@@ -59,7 +59,12 @@ jobs:
             http://127.0.0.1:3000/api/scrape > scrape-result.json
           grep --fixed-strings --quiet '"markdown"' scrape-result.json
           grep --fixed-strings --quiet "Example Domain" scrape-result.json
-          echo "Smoke test passed: health, the playground page, and a live scrape of example.com all answered from the running container."
+          curl --fail --silent --request POST \
+            --header "Content-Type: application/json" \
+            --data '{"url": "https://example.com", "limit": 10}' \
+            http://127.0.0.1:3000/api/map > map-result.json
+          grep --fixed-strings --quiet '"urls"' map-result.json
+          echo "Smoke test passed: health, the playground page, a live scrape of example.com, and a site map of example.com all answered from the running container."
 
       - name: Show the container logs when a step failed
         if: failure()

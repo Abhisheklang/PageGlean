@@ -5,10 +5,24 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { z } from 'zod';
 import type { AppConfig } from './config.js';
 import { ScrapeError } from './guard/errors.js';
+import { JobRunner, JobStore } from './jobs/store.js';
+import { MapService } from './map/siteMap.js';
+import { registerDiscoveryRoutes } from './routes/discovery.js';
+import { registerFileRoutes } from './routes/files.js';
+import { registerJobRoutes } from './routes/jobs.js';
+import {
+  describeIssues,
+  methodNotAllowed,
+  rateLimitOrReply,
+  requestIdOf,
+  sourceKey,
+} from './routes/shared.js';
 import { ScrapeService } from './scrape/service.js';
+import { SearchService } from './search/search.js';
 import { securityHeaders } from './security/headers.js';
 import { ConcurrencyGate, RateLimiter } from './security/inbound.js';
 import { logEvent } from './security/log.js';
+import { SnapshotStore } from './snapshots/store.js';
 
 // Strict on purpose: a body carrying fields this API does not define is
 // refused, not silently trimmed, so a caller can never smuggle a setting
@@ -22,35 +36,28 @@ const scrapeRequest = z
   })
   .strict();
 
-function describeIssues(error: z.ZodError): string {
-  return error.issues
-    .map((issue) => {
-      if (issue.code === 'unrecognized_keys') {
-        const keys = (issue as { keys?: string[] }).keys ?? [];
-        return `The field ${keys.join(', ')} is not part of this API. Send only a url field.`;
-      }
-      return issue.message;
-    })
-    .join(' ');
-}
-
-function requestIdOf(response: Response): string {
-  return String(response.locals.requestId ?? 'unknown');
-}
-
-function sourceKey(request: Request): string {
-  const address = request.socket.remoteAddress ?? 'unknown';
-  return address.replace(/^::ffff:/, '');
-}
-
 interface BodyParserError extends Error {
   type?: string;
   status?: number;
 }
 
+// JSON body limits differ per endpoint, and the limit is written down
+// for each: a single scrape needs 32 KB; crawl, map, search and batch
+// bodies carry lists and patterns, so they get 256 KB. The parse
+// endpoint takes raw file bytes instead and is skipped here; its own
+// byte cap is applied on the route.
+const LARGE_JSON_PATHS = ['/api/crawl', '/api/batch', '/api/map', '/api/search'];
+
 export function createApp(config: AppConfig): express.Express {
   const app = express();
-  const service = new ScrapeService(config);
+  const snapshots = config.snapshotsEnabled
+    ? new SnapshotStore(path.resolve(config.dataDir, 'snapshots'), config.snapshotMaxBytes)
+    : null;
+  const service = new ScrapeService(config, snapshots ?? undefined);
+  const mapService = new MapService(config);
+  const searchService = new SearchService(config, service);
+  const jobStore = new JobStore(config.jobTtlMs, config.maxStoredJobs);
+  const jobRunner = new JobRunner(config.maxConcurrentJobs, 20);
   const rateLimiter = new RateLimiter(config.rateLimitMax, config.rateLimitWindowMs);
   const gate = new ConcurrencyGate(config.maxConcurrentScrapes);
 
@@ -78,7 +85,20 @@ export function createApp(config: AppConfig): express.Express {
   });
 
   app.use(securityHeaders);
-  app.use(express.json({ limit: '32kb' }));
+
+  const smallJson = express.json({ limit: '32kb' });
+  const largeJson = express.json({ limit: '256kb' });
+  app.use((request: Request, response: Response, next: NextFunction) => {
+    if (request.path === '/api/parse') {
+      next();
+      return;
+    }
+    if (LARGE_JSON_PATHS.some((prefix) => request.path === prefix || request.path.startsWith(`${prefix}/`))) {
+      largeJson(request, response, next);
+      return;
+    }
+    smallJson(request, response, next);
+  });
 
   const publicDir = path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
@@ -94,36 +114,13 @@ export function createApp(config: AppConfig): express.Express {
   app.get('/health', (_request: Request, response: Response) => {
     response.json({ ok: true });
   });
-  app.all('/health', (_request: Request, response: Response) => {
-    response
-      .status(405)
-      .setHeader('Allow', 'GET')
-      .json({
-        error: {
-          code: 'METHOD_NOT_ALLOWED',
-          message: 'This endpoint only accepts GET.',
-          requestId: requestIdOf(response),
-        },
-      });
-  });
+  app.all('/health', (request: Request, response: Response) =>
+    methodNotAllowed(request, response, 'GET', ''),
+  );
 
   app.post('/api/scrape', async (request: Request, response: Response, next: NextFunction) => {
     const requestId = requestIdOf(response);
-    const limit = rateLimiter.check(sourceKey(request));
-    if (!limit.allowed) {
-      logEvent('warn', 'rate_limited', { requestId, path: request.path, source: sourceKey(request) });
-      response
-        .status(429)
-        .setHeader('Retry-After', String(limit.retryAfterSeconds))
-        .json({
-          error: {
-            code: 'RATE_LIMITED',
-            message: 'Too many requests from this address. Wait for the time in the Retry-After header and try again.',
-            requestId,
-          },
-        });
-      return;
-    }
+    if (!rateLimitOrReply(rateLimiter, request, response)) return;
     if (!gate.tryAcquire()) {
       logEvent('warn', 'concurrency_limited', {
         requestId,
@@ -157,24 +154,36 @@ export function createApp(config: AppConfig): express.Express {
       gate.release();
     }
   });
-  app.all('/api/scrape', (_request: Request, response: Response) => {
-    response
-      .status(405)
-      .setHeader('Allow', 'POST')
-      .json({
-        error: {
-          code: 'METHOD_NOT_ALLOWED',
-          message: 'This endpoint only accepts POST.',
-          requestId: requestIdOf(response),
-        },
-      });
+  app.all('/api/scrape', (request: Request, response: Response) =>
+    methodNotAllowed(request, response, 'POST', 'Send a JSON body with a url field.'),
+  );
+
+  registerJobRoutes(app, {
+    config,
+    service,
+    store: jobStore,
+    runner: jobRunner,
+    limiter: rateLimiter,
+  });
+  registerDiscoveryRoutes(app, {
+    mapService,
+    searchService,
+    limiter: rateLimiter,
+    gate,
+  });
+  registerFileRoutes(app, {
+    snapshots,
+    parseMaxBytes: config.parseMaxBytes,
+    limiter: rateLimiter,
+    gate,
   });
 
   app.use((_request: Request, response: Response) => {
     response.status(404).json({
       error: {
         code: 'NOT_FOUND',
-        message: 'That route does not exist. The scrape endpoint is POST /api/scrape.',
+        message:
+          'That route does not exist. The API endpoints are POST /api/scrape, POST /api/crawl, POST /api/map, POST /api/batch, POST /api/search, POST /api/parse, and GET /api/snapshots.',
         requestId: requestIdOf(response),
       },
     });
@@ -209,12 +218,15 @@ export function createApp(config: AppConfig): express.Express {
     const bodyError = error as BodyParserError;
     if (bodyError?.type === 'entity.too.large') {
       logEvent('warn', 'body_too_large', { requestId, path: request.path });
+      const message = request.path.startsWith('/api/parse')
+        ? `The uploaded file is larger than the ${Math.round(config.parseMaxBytes / (1024 * 1024))} MB upload limit. Send a smaller file.`
+        : request.path.startsWith('/api/batch')
+          ? 'The request body is larger than 256 KB. A batch holds at most 50 URLs; split the list and send it as two batches.'
+          : request.path.startsWith('/api/scrape')
+            ? 'The request body is larger than 32 KB. A scrape request only needs a url field.'
+            : 'The request body is larger than the limit for this endpoint. Send a smaller body.';
       response.status(413).json({
-        error: {
-          code: 'PAYLOAD_TOO_LARGE',
-          message: 'The request body is larger than 32 KB. A scrape request only needs a url field.',
-          requestId,
-        },
+        error: { code: 'PAYLOAD_TOO_LARGE', message, requestId },
       });
       return;
     }
@@ -223,7 +235,7 @@ export function createApp(config: AppConfig): express.Express {
       response.status(400).json({
         error: {
           code: 'INVALID_REQUEST',
-          message: 'The request body was not valid JSON. Send a JSON object with a url field.',
+          message: 'The request body was not valid JSON. Send a JSON object with the fields the endpoint documents.',
           requestId,
         },
       });
