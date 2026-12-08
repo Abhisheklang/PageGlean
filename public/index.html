@@ -12,14 +12,73 @@
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-<main>
-  <div class="brand-row">
-    <img class="brand-mark" id="brand-mark" src="/logo.svg" alt="" width="46" height="46">
-    <h1>PageGlean</h1>
-    <button type="button" id="theme-toggle" class="theme-toggle">Dark mode</button>
+<div class="shell">
+<aside class="sidebar">
+  <div class="sidebar-brand">
+    <img class="brand-mark" id="brand-mark" src="/logo.svg" alt="" width="26" height="26">
+    <span class="brand-name">PageGlean</span>
   </div>
-  <p class="server-status" id="server-status" role="status">Reading the server state...</p>
-  <p class="lede">PageGlean turns web pages into clean markdown. Scrape one page, crawl a site, map its URLs, or run a list of pages as one batch. Each result comes with a receipt: how long it took, which engine did the work, and how many tokens the markdown uses compared with the raw HTML.</p>
+  <nav class="sidebar-nav" aria-label="Playground sections">
+    <div class="nav-group">
+      <p class="nav-group-label">Work</p>
+      <button type="button" id="section-play" class="nav-item section-button" aria-current="true">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="7 4 20 12 7 20" fill="currentColor" stroke="none"/></svg>
+        <span>Play</span>
+      </button>
+      <button type="button" id="section-jobs" class="nav-item section-button">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l8.5 4.6L12 12.7 3.5 8.1 12 3.5z"/><path d="M4.6 12.7l7.4 4 7.4-4"/><path d="M4.6 16.7l7.4 4 7.4-4"/></svg>
+        <span>Jobs</span>
+        <span class="nav-badge" id="nav-badge-jobs" hidden></span>
+      </button>
+      <button type="button" id="section-library" class="nav-item section-button">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 3.5h11V21L12 16.8 6.5 21z"/></svg>
+        <span>Library</span>
+      </button>
+      <button type="button" id="section-monitors" class="nav-item section-button">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l2.5-6.5 4 11L16 12h5"/></svg>
+        <span>Monitors</span>
+        <span class="nav-badge" id="nav-badge-monitors" hidden></span>
+      </button>
+      <button type="button" id="section-schedules" class="nav-item section-button">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
+        <span>Schedules</span>
+      </button>
+    </div>
+    <div class="nav-group">
+      <p class="nav-group-label">Developers</p>
+      <button type="button" id="section-keys" class="nav-item section-button">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15.5" r="4.8"/><path d="M11.5 12L20 3.5"/><path d="M15.5 5.5l3 3"/></svg>
+        <span>Keys</span>
+      </button>
+      <button type="button" id="section-endpoints" class="nav-item section-button">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 6.5L4 12l4.5 5.5M15.5 6.5L20 12l-4.5 5.5"/></svg>
+        <span>Endpoints</span>
+      </button>
+    </div>
+  </nav>
+  <div class="sidebar-footer">
+    <button type="button" id="section-settings" class="nav-item section-button">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h8M18 7h2M4 17h2M12 17h8"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg>
+      <span>Settings</span>
+    </button>
+  </div>
+</aside>
+<div class="content">
+<header class="topbar">
+  <p class="crumbs">
+    <span id="crumb-section">Play</span>
+    <span class="crumb-sep" id="crumb-sep" aria-hidden="true">/</span>
+    <span id="crumb-view" class="crumb-current">Scrape</span>
+    <span id="crumb-endpoint" class="crumb-endpoint"></span>
+  </p>
+  <div class="jump">
+    <input type="text" id="jump-input" placeholder="Search or jump to" aria-label="Search or jump to a section or mode" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="jump-list" aria-autocomplete="list">
+    <kbd class="jump-kbd" aria-hidden="true">Ctrl K</kbd>
+    <ul id="jump-list" class="jump-list" role="listbox" aria-label="Jump destinations" hidden></ul>
+  </div>
+  <p class="server-status" id="server-status" role="status"><span class="status-dot" id="status-dot"></span><span id="status-text">Reading the server state...</span></p>
+</header>
+<main>
 
   <section id="tour" class="tour" hidden aria-labelledby="tour-heading">
     <h2 id="tour-heading"></h2>
@@ -41,25 +100,11 @@
     </div>
   </section>
 
-  <nav class="sections" aria-label="Playground sections">
-    <button type="button" id="section-play" class="section-button" aria-current="true">Play</button>
-    <button type="button" id="section-jobs" class="section-button">Jobs</button>
-    <button type="button" id="section-library" class="section-button">Library</button>
-    <button type="button" id="section-monitors" class="section-button">Monitors</button>
-    <button type="button" id="section-schedules" class="section-button">Schedules</button>
-    <button type="button" id="section-keys" class="section-button">Keys</button>
-    <button type="button" id="section-endpoints" class="section-button">Endpoints</button>
-    <button type="button" id="section-settings" class="section-button">Settings</button>
-  </nav>
-
   <div id="panel-play">
-  <div id="recents" class="recents" hidden>
-    <h2>Recent addresses</h2>
-    <ul id="recents-list" class="recents-list"></ul>
-    <button type="button" id="recents-clear">Clear recent addresses</button>
-    <p class="hint">The last addresses scraped or crawled from this browser, kept in this browser only. Choosing one runs it again. Only addresses are kept: no keys, no form contents, no results.</p>
+  <div class="view-head">
+    <h2 class="view-title" id="play-title">Scrape</h2>
+    <p class="view-lede" id="play-lede">Turn one web page into clean markdown. Every result carries a receipt: time taken, engine used, and the token saving against the raw HTML.</p>
   </div>
-
   <div class="tabs" role="tablist" aria-label="PageGlean modes">
     <button type="button" role="tab" id="tab-scrape" aria-controls="panel-scrape" aria-selected="true">Scrape</button>
     <button type="button" role="tab" id="tab-crawl" aria-controls="panel-crawl" aria-selected="false">Crawl</button>
@@ -82,7 +127,7 @@
         <h2>Browser actions</h2>
         <p class="hint">Optional steps the browser runs before the page is read: wait, scroll, click an element, or type into a field. Giving any step makes the scrape run in the browser. A click or type step needs the CSS selector of its element; a wait step takes milliseconds; a scroll step takes pixels. The steps travel with the shareable link and the request code.</p>
         <div id="action-rows"></div>
-        <button type="button" id="action-add">Add action</button>
+        <button type="button" id="action-add" class="quiet">Add action</button>
         <p class="hint" id="action-status" role="status"></p>
       </div>
       <button type="submit" id="submit-button">Scrape</button>
@@ -172,46 +217,53 @@
         <h2>Schema builder</h2>
         <p class="hint">Build the top level of the schema here. The builder and the JSON stay in step: changing either one updates the other. A field set to object keeps the nested fields already written in the JSON, or starts with one text field named value.</p>
         <div id="schema-builder-rows"></div>
-        <button type="button" id="schema-add-field">Add field</button>
+        <button type="button" id="schema-add-field" class="quiet">Add field</button>
         <p class="hint" id="schema-builder-status" role="status"></p>
       </div>
       <div class="pick-mode">
         <h2>Pick fields from the page</h2>
         <p class="hint">Load the address above into the pick view, then click the elements that hold the values you want. Each click adds a field to the schema builder, with a name and type read from the element, and remembers the CSS selector that finds that element. When the extraction runs, the picked selectors are first saved as the recipe for this site, so the extraction reads the values from the elements you picked. Renaming or removing a picked field in the builder drops its selector. The view is the page with its scripts removed and its subresources not loaded: nothing in it runs, nothing is fetched from the site while it is open, and it is shown in the browser's plain styling rather than the site's.</p>
-        <button type="button" id="pick-load">Load the page for picking</button>
+        <button type="button" id="pick-load" class="quiet">Load the page for picking</button>
         <p class="hint" id="pick-status" role="status"></p>
         <iframe id="pick-frame" title="Pick view of the page" sandbox="allow-same-origin" hidden></iframe>
         <ul id="pick-list" class="pick-list"></ul>
-        <button type="button" id="pick-clear" hidden>Clear picked fields</button>
+        <button type="button" id="pick-clear" class="quiet" hidden>Clear picked fields</button>
       </div>
       <button type="submit" id="extract-submit">Extract</button>
     </form>
     <p class="status" id="extract-status" role="status"></p>
     <div id="extract-output"></div>
   </section>
+
+  <div id="recents" class="recents" hidden>
+    <h2>Recent addresses</h2>
+    <ul id="recents-list" class="recents-list"></ul>
+    <button type="button" id="recents-clear" class="quiet">Clear recent addresses</button>
+    <p class="hint">The last addresses scraped or crawled from this browser, kept in this browser only. Choosing one runs it again. Only addresses are kept: no keys, no form contents, no results.</p>
+  </div>
   </div>
 
   <section id="panel-jobs" hidden>
-    <h2>Jobs</h2>
-    <p>Crawl and batch jobs on this server, newest first, read from GET /api/jobs. A job's pages are read through its results endpoint, and a job that is still queued or running can be cancelled.</p>
-    <button type="button" id="jobs-refresh">Refresh jobs</button>
+    <h2 class="view-title">Jobs</h2>
+    <p class="view-lede">Crawl and batch jobs on this server, newest first, read from GET /api/jobs. A job's pages are read through its results endpoint, and a job that is still queued or running can be cancelled.</p>
+    <button type="button" id="jobs-refresh" class="quiet">Refresh jobs</button>
     <p class="status" id="jobs-status" role="status"></p>
     <div id="jobs-output"></div>
     <div id="job-detail"></div>
   </section>
 
   <section id="panel-library" hidden>
-    <h2>Library</h2>
-    <p>The snapshot archive: every page PageGlean has kept on this server, read from GET /api/snapshots. Open one to read its stored markdown, or its stored HTML as it was fetched.</p>
-    <button type="button" id="library-refresh">Refresh the archive</button>
+    <h2 class="view-title">Library</h2>
+    <p class="view-lede">The snapshot archive: every page PageGlean has kept on this server, read from GET /api/snapshots. Open one to read its stored markdown, or its stored HTML as it was fetched.</p>
+    <button type="button" id="library-refresh" class="quiet">Refresh the archive</button>
     <p class="status" id="library-status" role="status"></p>
     <div id="library-output"></div>
     <div id="library-detail"></div>
   </section>
 
   <section id="panel-monitors" hidden>
-    <h2>Monitors</h2>
-    <p>Pages this server watches for changes, read from GET /api/monitors. A check reads the page again and records what changed in its cleaned markdown.</p>
+    <h2 class="view-title">Monitors</h2>
+    <p class="view-lede">Pages this server watches for changes, read from GET /api/monitors. A check reads the page again and records what changed in its cleaned markdown.</p>
     <form id="monitor-create-form">
       <div class="field">
         <label for="monitor-url-input">Web page address to watch</label>
@@ -229,8 +281,8 @@
   </section>
 
   <section id="panel-schedules" hidden>
-    <h2>Schedules</h2>
-    <p>Recurring work on this server, read from GET /api/schedules: crawls that run on a timer, and monitor checks that run on a timer and keep a digest of what changed.</p>
+    <h2 class="view-title">Schedules</h2>
+    <p class="view-lede">Recurring work on this server, read from GET /api/schedules: crawls that run on a timer, and monitor checks that run on a timer and keep a digest of what changed.</p>
     <form id="schedule-create-form">
       <div class="field">
         <label for="schedule-kind-input">What runs</label>
@@ -258,16 +310,16 @@
   </section>
 
   <section id="panel-endpoints" aria-label="Endpoints" hidden>
-    <h2>API endpoints</h2>
-    <p>This list is read from GET /api/openapi.json on this server, so it shows the API surface the server itself publishes.</p>
-    <button type="button" id="endpoints-refresh">Refresh endpoints</button>
+    <h2 class="view-title">API endpoints</h2>
+    <p class="view-lede">This list is read from GET /api/openapi.json on this server, so it shows the API surface the server itself publishes.</p>
+    <button type="button" id="endpoints-refresh" class="quiet">Refresh endpoints</button>
     <p class="status" id="endpoints-status" role="status"></p>
     <div id="endpoints-output"></div>
   </section>
 
   <section id="panel-keys" aria-label="Keys" hidden>
-    <h2>Keys</h2>
-    <p>The dashboard for this server's API keys. It signs in with the admin token saved in Settings (the token the server was started with, the PAGEGLEAN_ADMIN_TOKEN setting). A new key is shown once, when it is created or rotated; afterwards only its name, scopes and last four characters are visible.</p>
+    <h2 class="view-title">Keys</h2>
+    <p class="view-lede">The dashboard for this server's API keys. It signs in with the admin token saved in Settings (the token the server was started with, the PAGEGLEAN_ADMIN_TOKEN setting). A new key is shown once, when it is created or rotated; afterwards only its name, scopes and last four characters are visible.</p>
     <div id="keys-gate">
       <p id="keys-gate-note" role="status"></p>
       <div class="panel-actions">
@@ -334,15 +386,26 @@
           <label for="key-secret-output">New key</label>
           <input type="text" id="key-secret-output" readonly>
         </div>
-        <button type="button" id="key-secret-copy">Copy the key</button>
+        <button type="button" id="key-secret-copy" class="quiet">Copy the key</button>
       </div>
       <div id="keys-output"></div>
     </div>
   </section>
 
   <section id="panel-settings" aria-label="Settings" hidden>
-    <h2>Settings</h2>
-    <p>Settings for this playground in this browser tab. The API key, the admin token and the model choice are kept in the tab's session storage and are gone when the tab closes. Provider keys never enter the browser: the language model, embeddings and transcription providers are configured on the server by its operator, and this page only reads their names from GET /api/config/summary.</p>
+    <h2 class="view-title">Settings</h2>
+    <p class="view-lede">Settings for this playground in this browser tab. The API key, the admin token and the model choice are kept in the tab's session storage and are gone when the tab closes. Provider keys never enter the browser: the language model, embeddings and transcription providers are configured on the server by its operator, and this page only reads their names from GET /api/config/summary.</p>
+    <h3>Appearance</h3>
+    <div class="field">
+      <label for="settings-theme">Theme</label>
+      <select id="settings-theme" name="settingsTheme">
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+        <option value="system">System</option>
+      </select>
+      <p class="hint">Light or dark, or System to follow this device. The choice is remembered in this browser, and this is the only place the theme is set: the work screens carry no theme control.</p>
+    </div>
+    <h3>Access</h3>
     <div class="field">
       <label for="settings-api-key">API key, only when this server requires one</label>
       <input type="password" id="settings-api-key" name="settingsApiKey" placeholder="pg-..." autocomplete="off">
@@ -383,11 +446,10 @@
     <p class="hint" id="settings-other-providers"></p>
     <h3>Welcome tour</h3>
     <p>The short tour that opens the first time the playground is visited in a browser.</p>
-    <button type="button" id="settings-show-tour">Show the welcome tour</button>
+    <button type="button" id="settings-show-tour" class="quiet">Show the welcome tour</button>
   </section>
 
   <section id="playground-tools" aria-labelledby="playground-tools-heading">
-    <hr class="rule">
     <h2 id="playground-tools-heading">Request code and shareable link</h2>
     <p>The code below is generated from the active view and the values currently in its form. It uses the PAGEGLEAN_API_KEY environment variable as a placeholder when a key is present in the playground; the key itself is not written into the code or the shareable link.</p>
     <div class="field">
@@ -402,8 +464,8 @@
       <label for="snippet-output">Request code for the current view</label>
       <textarea id="snippet-output" name="snippet" rows="6" readonly></textarea>
     </div>
-    <button type="button" id="copy-snippet">Copy code</button>
-    <button type="button" id="share-link-button">Create shareable link</button>
+    <button type="button" id="copy-snippet" class="quiet">Copy code</button>
+    <button type="button" id="share-link-button" class="quiet">Create shareable link</button>
     <div class="field">
       <label for="share-link-output">Shareable link</label>
       <input type="url" id="share-link-output" name="shareLink" readonly>
@@ -416,6 +478,8 @@
     <p>The same work is available as an API: POST /api/scrape, /api/extract, /api/compare, /api/crawl, /api/map, /api/batch, /api/search and /api/parse, recipes under /api/recipes, page watches under /api/monitors, recurring work under /api/schedules, stored scrapes under GET /api/snapshots, jobs under GET /api/jobs, job results as a stream under GET /api/crawl/{id}/stream and /api/batch/{id}/stream, and API keys under /api/keys. The full API is described at GET /api/openapi.json, and the same tools run over MCP from the pageglean-mcp entry point. PageGlean reads each site's robots.txt, spaces out requests to a host, and refuses private and reserved network addresses. Source and documentation: <a href="https://github.com/Abhisheklang/PageGlean">github.com/Abhisheklang/PageGlean</a>.</p>
   </footer>
 </main>
+</div>
+</div>
 
 <script src="/app.js" defer></script>
 </body>
