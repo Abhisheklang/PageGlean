@@ -13,6 +13,7 @@ import { MonitorService } from './monitors/service.js';
 import { MonitorStore } from './monitors/store.js';
 import { createAuthMiddleware, SessionStore } from './keys/auth.js';
 import { ApiKeyStore } from './keys/store.js';
+import { buildOpenApiSpec } from './openapi/spec.js';
 import { registerDiscoveryRoutes } from './routes/discovery.js';
 import { registerExtractRoutes } from './routes/extract.js';
 import { registerFileRoutes } from './routes/files.js';
@@ -301,12 +302,18 @@ export function createApp(config: AppConfig): express.Express {
     webhooks,
   });
 
+  // The OpenAPI document for the whole API, built from the operation
+  // table the coverage test checks against the registered routes.
+  app.get('/api/openapi.json', (_request: Request, response: Response) => {
+    response.json(buildOpenApiSpec());
+  });
+
   app.use((_request: Request, response: Response) => {
     response.status(404).json({
       error: {
         code: 'NOT_FOUND',
         message:
-          'That route does not exist. The API endpoints are POST /api/scrape, POST /api/extract, POST /api/compare, POST /api/crawl, POST /api/map, POST /api/batch, POST /api/search, POST /api/parse, the recipe endpoints under /api/recipes, the monitor and schedule endpoints under /api/monitors and /api/schedules, and GET /api/snapshots.',
+          'That route does not exist. The API endpoints are POST /api/scrape, POST /api/extract, POST /api/compare, POST /api/crawl, POST /api/map, POST /api/batch, POST /api/search, POST /api/parse, the recipe endpoints under /api/recipes, the monitor and schedule endpoints under /api/monitors and /api/schedules, GET /api/snapshots, the key endpoints under /api/keys, and GET /api/openapi.json, which describes every route.',
         requestId: requestIdOf(response),
       },
     });
