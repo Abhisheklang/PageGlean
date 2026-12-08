@@ -116,6 +116,12 @@ export const OPERATIONS: Operation[] = [
           verifyVisually: { type: 'boolean' },
           format: { type: 'string', enum: ['citations'] },
           includeEmbeddings: { type: 'boolean' },
+          model: {
+            type: 'string',
+            maxLength: 200,
+            description:
+              'The model the configured provider endpoint should use to build the schema from the plain-language fields. Only with fields. The response records the model that served as modelUsed.',
+          },
         },
         [],
       ),
@@ -133,6 +139,12 @@ export const OPERATIONS: Operation[] = [
         {
           url: urlField,
           snapshotId: { type: 'string' },
+          model: {
+            type: 'string',
+            maxLength: 200,
+            description:
+              'The model the configured provider endpoint should use to refine the schema. The response records the model that served as model.',
+          },
         },
         [],
       ),
@@ -152,6 +164,12 @@ export const OPERATIONS: Operation[] = [
           question: { type: 'string', minLength: 1, maxLength: 1000 },
           crawlJobId: { type: 'string' },
           snapshotIds: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 50 },
+          model: {
+            type: 'string',
+            maxLength: 200,
+            description:
+              'The model the configured provider endpoint should use to write the answer. The response records the model that served as model.',
+          },
         },
         ['question'],
       ),
@@ -657,6 +675,20 @@ OPERATIONS.push(
     path: '/api/admin/session',
     summary: 'Sign the dashboard out and clear the session cookie.',
     response: 'The signed-in state after signing out.',
+  },
+  {
+    method: 'get',
+    path: '/api/jobs',
+    summary: 'List the crawl and batch jobs on this server, newest first.',
+    response:
+      'Job summaries: kind, status, seed address, progress and times. A job\u2019s pages are read through GET /api/crawl/{id}/results or GET /api/batch/{id}/results.',
+  },
+  {
+    method: 'get',
+    path: '/api/config/summary',
+    summary: 'Which providers this server has configured, by name, and the models the language model endpoint serves.',
+    response:
+      'Provider names and model names only, plus whether API keys are required and whether an admin token is set. No endpoint address and no key material is ever included.',
   },
   {
     method: 'get',
