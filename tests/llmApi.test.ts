@@ -293,6 +293,7 @@ describe('POST /api/ask', () => {
   it('answers from a finished crawl job', async () => {
     const started = await postJson(plainApp.baseUrl, '/api/crawl', {
       url: `${fixtures.baseUrl}/goal/`,
+      goal: 'northern gardens planting',
       maxPages: 3,
       maxDepth: 1,
     });
