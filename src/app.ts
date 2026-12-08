@@ -5,7 +5,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { z } from 'zod';
 import type { AppConfig } from './config.js';
 import { ScrapeError } from './guard/errors.js';
-import { JobRunner, JobStore } from './jobs/store.js';
+import { JobRunner, JobStore, summarizeJob } from './jobs/store.js';
 import { MapService } from './map/siteMap.js';
 import { ExtractService } from './extract/service.js';
 import { RecipeStore } from './extract/recipes.js';
@@ -28,6 +28,7 @@ import {
   sourceKey,
 } from './routes/shared.js';
 import { browserActionsSchema } from './render/actions.js';
+import { WebhookService } from './webhooks/deliver.js';
 import { ScrapeService } from './scrape/service.js';
 import { SearchService } from './search/search.js';
 import { securityHeaders } from './security/headers.js';
@@ -85,6 +86,23 @@ export function createApp(config: AppConfig): express.Express {
   const searchService = new SearchService(config, service);
   const jobStore = new JobStore(config.jobTtlMs, config.maxStoredJobs);
   const jobRunner = new JobRunner(config.maxConcurrentJobs, 20);
+  const webhooks = new WebhookService(config);
+  // A finished job with a webhook registered gets one delivery
+  // attempt sequence; the record lands on the job itself.
+  jobRunner.onFinish = (job) => {
+    if (!job.webhook) return;
+    void webhooks
+      .deliver(job.webhook, 'job.completed', { job: summarizeJob(job) })
+      .then((delivery) => {
+        job.deliveries.push(delivery);
+      })
+      .catch((error: unknown) => {
+        logEvent('error', 'job_webhook_error', {
+          jobId: job.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+  };
   const monitorService = new MonitorService({
     config,
     scrapeService: service,
@@ -92,6 +110,7 @@ export function createApp(config: AppConfig): express.Express {
     store: monitorStore,
     jobStore,
     jobRunner,
+    webhooks,
   });
   monitorService.start();
   const rateLimiter = new RateLimiter(config.rateLimitMax, config.rateLimitWindowMs);
@@ -252,6 +271,7 @@ export function createApp(config: AppConfig): express.Express {
     store: jobStore,
     runner: jobRunner,
     limiter: rateLimiter,
+    webhooks,
   });
   registerDiscoveryRoutes(app, {
     mapService,
@@ -278,6 +298,7 @@ export function createApp(config: AppConfig): express.Express {
     store: monitorStore,
     snapshotsEnabled: snapshots !== null,
     limiter: rateLimiter,
+    webhooks,
   });
 
   app.use((_request: Request, response: Response) => {

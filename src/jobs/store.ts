@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { WebhookConfig, WebhookDelivery } from '../webhooks/deliver.js';
 
 // Jobs are the crawl and batch machinery. A job is created by a POST,
 // runs in the background, and is read back through its status and results
@@ -56,6 +57,15 @@ export interface Job {
   // against a maxTokens budget.
   tokensSpent?: number;
   cancelRequested: boolean;
+  // The webhook registered with the job, if any, and the record of
+  // what was delivered to it when the job finished.
+  webhook?: WebhookConfig;
+  deliveries: WebhookDelivery[];
+  // The API key that created the job, when one did. Jobs created
+  // without a key (open mode, or by the operator's session) carry
+  // null. Recorded for the cost receipt's ownership; nothing reads
+  // it back as an authorization check in this single-operator build.
+  ownerKeyId: string | null;
 }
 
 export interface JobSummary {
@@ -110,7 +120,11 @@ export class JobStore {
     private readonly maxJobs: number,
   ) {}
 
-  create(kind: JobKind, seedUrl?: string): Job {
+  create(
+    kind: JobKind,
+    seedUrl?: string,
+    extras: { webhook?: WebhookConfig; ownerKeyId?: string | null } = {},
+  ): Job {
     this.sweep();
     const job: Job = {
       id: randomUUID(),
@@ -124,6 +138,9 @@ export class JobStore {
       pages: [],
       failures: [],
       cancelRequested: false,
+      deliveries: [],
+      ownerKeyId: extras.ownerKeyId ?? null,
+      ...(extras.webhook ? { webhook: extras.webhook } : {}),
     };
     this.jobs.set(job.id, job);
     return job;
@@ -178,6 +195,9 @@ export class JobStore {
 export class JobRunner {
   private running = 0;
   private readonly queue: Array<{ job: Job; body: (job: Job) => Promise<void> }> = [];
+  // Called once per job when it reaches its final state, however it
+  // got there. The app uses it to fire the job's webhook.
+  onFinish: ((job: Job) => void) | null = null;
 
   constructor(
     private readonly maxConcurrent: number,
@@ -206,6 +226,7 @@ export class JobRunner {
         // Cancelled while it waited: the body never runs.
         job.status = 'cancelled';
         job.finishedAt = Date.now();
+        this.onFinish?.(job);
         continue;
       }
       this.running += 1;
@@ -226,6 +247,7 @@ export class JobRunner {
             job.status = 'done';
           }
           job.finishedAt = Date.now();
+          this.onFinish?.(job);
           this.running -= 1;
           this.pump();
         });
