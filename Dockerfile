@@ -15,12 +15,29 @@ ENV NODE_ENV=production
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 ENV PAGEGLEAN_RENDERER_PYTHON=/opt/venv/bin/python
 
+# Chromium's system libraries are installed by name, using the package
+# list Playwright itself maps for Debian 12, instead of the installer's
+# --with-deps step: that step exited 127 in the bookworm slim image on
+# the CI runners, and an explicit list is reviewable in this file.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends python3 python3-venv ca-certificates \
-  && python3 -m venv /opt/venv \
-  && /opt/venv/bin/pip install --no-cache-dir playwright \
-  && /opt/venv/bin/playwright install --with-deps chromium \
+  && apt-get install -y --no-install-recommends \
+    python3 python3-venv ca-certificates \
+    libasound2 libatk-bridge2.0-0 libatk1.0-0 libatspi2.0-0 libcairo2 \
+    libcups2 libdbus-1-3 libdrm2 libfontconfig1 libfreetype6 libgbm1 \
+    libglib2.0-0 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 \
+    libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 \
+    libxrandr2 \
   && rm -rf /var/lib/apt/lists/*
+
+# The Playwright version is pinned to the one the renderer in tools/ is
+# tested with, so image builds are reproducible.
+RUN python3 -m venv /opt/venv \
+  && /opt/venv/bin/pip install --no-cache-dir "playwright==1.65.3"
+
+# The install runs the Playwright driver through the image's own Node
+# (PLAYWRIGHT_NODEJS_PATH) instead of the Node binary bundled with the
+# Python package.
+RUN PLAYWRIGHT_NODEJS_PATH=/usr/local/bin/node /opt/venv/bin/playwright install chromium
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
