@@ -117,7 +117,7 @@ function flattenDocs(parsed: unknown, out: unknown[]): void {
   }
 }
 
-function collectJsonLd($: Api): Record<string, unknown>[] {
+export function collectJsonLd($: Api): Record<string, unknown>[] {
   const docs: Record<string, unknown>[] = [];
   $('script[type="application/ld+json"]').each((_, element) => {
     const raw = $(element).text();
@@ -172,7 +172,7 @@ function microdataValue($: Api, element: El): unknown {
   return collapse(element.text());
 }
 
-function collectMicrodata($: Api): Record<string, unknown>[] {
+export function collectMicrodata($: Api): Record<string, unknown>[] {
   const items: Record<string, unknown>[] = [];
   $('[itemscope]').each((_, scopeElement) => {
     const item: Record<string, unknown> = {};
