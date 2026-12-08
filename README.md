@@ -21,13 +21,19 @@ PageGlean runs as a web app with an HTTP API. You can self-host it with Docker, 
 
 ## Run with Docker
 
-You need Docker with the Compose plugin.
+The published image is the quickest way to run PageGlean:
+
+```sh
+docker run -p 3000:3000 ghcr.io/abhisheklang/pageglean:latest
+```
+
+Then open http://localhost:3000 in a browser, or call the API as shown below.
+
+To build the image from this repository instead, you need Docker with the Compose plugin:
 
 ```sh
 docker compose up --build
 ```
-
-Then open http://localhost:3000 in a browser, or call the API as shown below.
 
 ## Run with Node
 
