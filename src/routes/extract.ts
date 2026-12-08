@@ -8,12 +8,14 @@ import { ScrapeError } from '../guard/errors.js';
 import type { SnapshotStore } from '../snapshots/store.js';
 import type { ConcurrencyGate } from '../security/inbound.js';
 import { logEvent } from '../security/log.js';
+import type { TierLimits } from '../security/tiers.js';
 import {
   describeIssues,
   methodNotAllowed,
   rateLimitOrReply,
   requestIdOf,
   sendError,
+  sendTooMany,
   sourceKey,
   type Limiter,
 } from './shared.js';
@@ -90,10 +92,11 @@ export interface ExtractRoutesDeps {
   snapshots: SnapshotStore | null;
   limiter: Limiter;
   gate: ConcurrencyGate;
+  tiers: TierLimits;
 }
 
 export function registerExtractRoutes(app: Express, deps: ExtractRoutesDeps): void {
-  const { extractService, recipes, snapshots, limiter, gate } = deps;
+  const { extractService, recipes, snapshots, limiter, gate, tiers } = deps;
 
   // Runs one extraction under the concurrency gate, answering 429 when
   // the server is busy, and always releasing the slot.
@@ -131,6 +134,23 @@ export function registerExtractRoutes(app: Express, deps: ExtractRoutesDeps): vo
 
   app.post('/api/extract', async (request: Request, response: Response, next) => {
     try {
+      // The browser tier covers extractions from live pages, like
+      // scrapes. Snapshot extractions fetch nothing and do not count.
+      const source = sourceKey(request);
+      const body = request.body as { url?: unknown } | undefined;
+      if (typeof body?.url === 'string' && tiers.browser.exceeded(source)) {
+        logEvent('warn', 'tier_browser_limited', {
+          requestId: requestIdOf(response),
+          path: request.path,
+          source,
+        });
+        sendTooMany(
+          response,
+          tiers.browser.retryAfterSeconds(source),
+          'This address has used its allowance of browser-rendered pages for the moment. Wait for the time in the Retry-After header and try again.',
+        );
+        return;
+      }
       await gated(request, response, async () => {
         const parsed = extractRequest.safeParse(request.body);
         if (!parsed.success) {
@@ -148,6 +168,7 @@ export function registerExtractRoutes(app: Express, deps: ExtractRoutesDeps): vo
         const result = url
           ? await extractService.extractFromUrl(url, schema, options)
           : await extractService.extractFromSnapshot(snapshotId as string, schema, options);
+        if (url && result.engine === 'browser') tiers.browser.record(source);
         logEvent('info', 'extraction_completed', {
           requestId: requestIdOf(response),
           missing: result.missing.length,

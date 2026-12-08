@@ -21,6 +21,7 @@ import {
   methodNotAllowed,
   rateLimitOrReply,
   requestIdOf,
+  sendTooMany,
   sourceKey,
 } from './routes/shared.js';
 import { browserActionsSchema } from './render/actions.js';
@@ -28,6 +29,7 @@ import { ScrapeService } from './scrape/service.js';
 import { SearchService } from './search/search.js';
 import { securityHeaders } from './security/headers.js';
 import { ConcurrencyGate, RateLimiter } from './security/inbound.js';
+import { createTierLimits } from './security/tiers.js';
 import { logEvent } from './security/log.js';
 import { SnapshotStore } from './snapshots/store.js';
 
@@ -91,6 +93,7 @@ export function createApp(config: AppConfig): express.Express {
   monitorService.start();
   const rateLimiter = new RateLimiter(config.rateLimitMax, config.rateLimitWindowMs);
   const gate = new ConcurrencyGate(config.maxConcurrentScrapes);
+  const tiers = createTierLimits(config);
 
   app.disable('x-powered-by');
 
@@ -116,6 +119,36 @@ export function createApp(config: AppConfig): express.Express {
   });
 
   app.use(securityHeaders);
+
+  // The blocked-address tier. Once a source has spent its minute of
+  // blocked attempts, every data endpoint answers 429 until the oldest
+  // attempt ages out. Key management, the dashboard session and the
+  // OpenAPI document stay reachable: locking the operator out of the
+  // dashboard because someone else probed the API would be its own
+  // denial of service.
+  const TIER_EXEMPT_PREFIXES = ['/api/keys', '/api/admin', '/api/openapi.json'];
+  app.use((request: Request, response: Response, next: NextFunction) => {
+    if (
+      request.path.startsWith('/api/') &&
+      !TIER_EXEMPT_PREFIXES.some((prefix) => request.path.startsWith(prefix))
+    ) {
+      const source = sourceKey(request);
+      if (tiers.blocked.exceeded(source)) {
+        logEvent('warn', 'tier_blocked_limited', {
+          requestId: requestIdOf(response),
+          path: request.path,
+          source,
+        });
+        sendTooMany(
+          response,
+          tiers.blocked.retryAfterSeconds(source),
+          'Too many requests from this address tried to fetch blocked addresses. Wait for the time in the Retry-After header and try again.',
+        );
+        return;
+      }
+    }
+    next();
+  });
 
   const smallJson = express.json({ limit: '32kb' });
   const largeJson = express.json({ limit: '256kb' });
@@ -152,6 +185,16 @@ export function createApp(config: AppConfig): express.Express {
   app.post('/api/scrape', async (request: Request, response: Response, next: NextFunction) => {
     const requestId = requestIdOf(response);
     if (!rateLimitOrReply(rateLimiter, request, response)) return;
+    const source = sourceKey(request);
+    if (tiers.browser.exceeded(source)) {
+      logEvent('warn', 'tier_browser_limited', { requestId, path: request.path, source });
+      sendTooMany(
+        response,
+        tiers.browser.retryAfterSeconds(source),
+        'This address has used its allowance of browser-rendered scrapes for the moment. Wait for the time in the Retry-After header and try again.',
+      );
+      return;
+    }
     if (!gate.tryAcquire()) {
       logEvent('warn', 'concurrency_limited', {
         requestId,
@@ -179,6 +222,7 @@ export function createApp(config: AppConfig): express.Express {
       }
       const { url, ...options } = parsed.data;
       const result = await service.scrape(url, options);
+      if (result.engine === 'browser') tiers.browser.record(source);
       response.json(result);
     } catch (error) {
       next(error);
@@ -215,6 +259,7 @@ export function createApp(config: AppConfig): express.Express {
     snapshots,
     limiter: rateLimiter,
     gate,
+    tiers,
   });
   registerMonitorRoutes(app, {
     monitorService,
@@ -238,6 +283,7 @@ export function createApp(config: AppConfig): express.Express {
     const requestId = requestIdOf(response);
     if (error instanceof ScrapeError) {
       if (error.code === 'BLOCKED_ADDRESS') {
+        tiers.blocked.record(sourceKey(request));
         // The hostname is the caller's own input; the resolved address is
         // deliberately not logged with it beyond this event existing.
         let host = 'unparseable';
