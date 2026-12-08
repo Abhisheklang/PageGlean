@@ -405,9 +405,9 @@
 
   // --- Navigation -------------------------------------------------------
   //
-  // Two levels: the section nav across the top (Play, Jobs, Library,
-  // Monitors, Schedules, Keys, Endpoints, Settings) and, inside
-  // Play, the mode tabs. currentView is the name the request-code
+  // Two levels: the sidebar sections (Play, Jobs, Library,
+  // Monitors, Schedules, Keys, Endpoints, with Settings in the
+  // sidebar footer) and, inside Play, the mode tabs. currentView is the name the request-code
   // box and the shareable link work with: a mode name inside Play, a
   // section name elsewhere. Opening a section loads its data, so
   // every section shows the server's current state, with a loading
@@ -424,12 +424,27 @@
     return activeSection === 'play' ? activeTab : activeSection;
   }
 
+  // The Play heading names the active mode and says in one plain
+  // sentence what it does, the way the console's screens are titled.
+  const playHeads = {
+    scrape: ['Scrape', 'Turn one web page into clean markdown. Every result carries a receipt: time taken, engine used, and the token saving against the raw HTML.'],
+    crawl: ['Crawl', 'Read a site page by page, following links from the starting address up to the depth and page count set. The job appears in Jobs while it runs, and its pages land there when it finishes.'],
+    map: ['Map', 'List a site\u2019s addresses without reading the pages: the sitemap first, then a walk over the links, with duplicates removed and robots rules followed.'],
+    batch: ['Batch', 'Read a list of addresses as one job. Each page comes back with its cleaned markdown, and the failures are named with their reasons.'],
+    extract: ['Extract', 'Pull named fields out of a page: against a schema you write, fields you pick from the page itself, or fields described in plain words.'],
+  };
+
   function activateTab(mode) {
     activeTab = mode;
     for (const other of playModes) {
       const selected = other === mode;
       document.getElementById('tab-' + other).setAttribute('aria-selected', String(selected));
       document.getElementById('panel-' + other).hidden = !selected;
+    }
+    const head = playHeads[mode];
+    if (head) {
+      document.getElementById('play-title').textContent = head[0];
+      document.getElementById('play-lede').textContent = head[1];
     }
     refreshPlaygroundTools();
   }
@@ -464,40 +479,70 @@
 
   // --- Theme --------------------------------------------------------------
   //
-  // Dark or light, remembered in this browser; the first visit
-  // follows the system preference (theme-init.js set it before the
-  // page painted). The mark swaps to its dark-ground master so the
-  // brackets stay legible; the amber dot does not change.
+  // The choice is light, dark or system, set in Settings (Appearance)
+  // and nowhere else: the chrome carries navigation and status only,
+  // never a preference. The choice is remembered in this browser;
+  // the first visit follows the system preference (theme-init.js set
+  // it before the page painted), and System follows the device live.
+  // The mark swaps to its dark-ground master so the brackets stay
+  // legible; the amber dot does not change.
 
-  const themeToggle = document.getElementById('theme-toggle');
+  const themeSelect = document.getElementById('settings-theme');
 
-  function renderTheme() {
-    const dark = document.documentElement.dataset.theme === 'dark';
-    themeToggle.textContent = dark ? 'Light mode' : 'Dark mode';
-    document.getElementById('brand-mark').src = dark ? '/logo-dark.svg' : '/logo.svg';
+  function storedThemeChoice() {
+    try {
+      const value = localStorage.getItem('pageglean-theme');
+      return value === 'light' || value === 'dark' || value === 'system' ? value : 'system';
+    } catch (error) {
+      return 'system';
+    }
   }
 
-  themeToggle.addEventListener('click', () => {
-    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-    document.documentElement.dataset.theme = next;
+  function systemTheme() {
+    return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+      ? 'dark'
+      : 'light';
+  }
+
+  function applyTheme(choice) {
     try {
-      localStorage.setItem('pageglean-theme', next);
+      localStorage.setItem('pageglean-theme', choice);
     } catch (error) {
       // Storage unavailable; the theme lasts for this page.
     }
+    document.documentElement.dataset.theme = choice === 'system' ? systemTheme() : choice;
     renderTheme();
-  });
+  }
+
+  function renderTheme() {
+    const dark = document.documentElement.dataset.theme === 'dark';
+    themeSelect.value = storedThemeChoice();
+    document.getElementById('brand-mark').src = dark ? '/logo-dark.svg' : '/logo.svg';
+  }
+
+  themeSelect.addEventListener('change', () => applyTheme(themeSelect.value));
+  if (window.matchMedia) {
+    const query = window.matchMedia('(prefers-color-scheme: dark)');
+    const onSystemChange = () => {
+      if (storedThemeChoice() === 'system') applyTheme('system');
+    };
+    if (query.addEventListener) query.addEventListener('change', onSystemChange);
+  }
   renderTheme();
 
-  // --- Header status line -------------------------------------------------
+  // --- Top bar status -------------------------------------------------------
   //
-  // One plain line under the header: whether the server answers, and
-  // whether an AI provider is configured on it. Read from /health
-  // and the configuration summary; refreshed when Settings changes
-  // and when the Settings section is opened, without a page reload.
+  // A dot and two words in the top bar: whether the server answers.
+  // The detail (which AI provider is configured, and its model) is
+  // read from /health and the configuration summary and kept on the
+  // line's title, and in full in Settings; refreshed when Settings
+  // changes and when the Settings section is opened, without a page
+  // reload.
 
   async function updateServerStatus() {
     const line = document.getElementById('server-status');
+    const dot = document.getElementById('status-dot');
+    const text = document.getElementById('status-text');
     let up = false;
     try {
       const health = await fetch('/health');
@@ -506,17 +551,16 @@
       up = false;
     }
     await loadConfigSummary();
+    dot.className = 'status-dot ' + (up ? 'up' : 'down');
     if (!up) {
-      line.textContent = 'Server not reachable. Check that PageGlean is running.';
+      text.textContent = 'Server not reachable';
+      line.title = 'Check that PageGlean is running.';
       return;
     }
-    if (configSummary && configSummary.llm && configSummary.llm.configured) {
-      line.textContent =
-        'Server up. AI provider: ' + configSummary.llm.provider +
-        ', model ' + configSummary.llm.model + '.';
-    } else {
-      line.textContent = 'Server up. AI provider: none configured.';
-    }
+    text.textContent = 'Server up';
+    line.title = configSummary && configSummary.llm && configSummary.llm.configured
+      ? 'AI provider: ' + configSummary.llm.provider + ', model ' + configSummary.llm.model + '. Settings shows the configuration.'
+      : 'AI provider: none configured. Settings shows the configuration.';
   }
 
   function refreshConfigSummary() {
@@ -524,6 +568,146 @@
     void loadConfigSummary().then(() => updateServerStatus());
   }
   void updateServerStatus();
+
+  // --- Sidebar count badges -------------------------------------------------
+  //
+  // The Jobs and Monitors entries in the sidebar carry the live
+  // counts from the API: how many jobs the server holds, and how
+  // many monitors it watches. A count of zero hides the badge. The
+  // counts refresh when the page opens and whenever the Jobs or
+  // Monitors lists are read, and after a job run finishes here.
+
+  function setNavBadge(name, count) {
+    const badge = document.getElementById('nav-badge-' + name);
+    if (!badge) return;
+    badge.hidden = !(count > 0);
+    badge.textContent = String(count);
+  }
+
+  async function refreshNavBadges() {
+    try {
+      const { ok, data } = await getJson('/api/jobs');
+      if (ok) setNavBadge('jobs', data.count || 0);
+    } catch (error) {
+      // The badge keeps its last count.
+    }
+    try {
+      const { ok, data } = await getJson('/api/monitors');
+      if (ok) setNavBadge('monitors', (data.monitors || []).length);
+    } catch (error) {
+      // The badge keeps its last count.
+    }
+  }
+  void refreshNavBadges();
+
+  // --- Jump-to search ---------------------------------------------------------
+  //
+  // The top bar's search box is a jump list, not a text search: it
+  // names every mode and section, filters them as text is typed,
+  // and goes to the chosen one, by click or by keyboard. Ctrl K (or
+  // Cmd K) focuses it from anywhere in the playground.
+
+  const jumpInput = document.getElementById('jump-input');
+  const jumpList = document.getElementById('jump-list');
+  const jumpTargets = [
+    ...playModes.map((mode) => ({
+      label: playHeads[mode][0],
+      group: 'Play',
+      go: () => {
+        activateSection('play');
+        activateTab(mode);
+      },
+    })),
+    { label: 'Jobs', group: 'Work', go: () => activateSection('jobs') },
+    { label: 'Library', group: 'Work', go: () => activateSection('library') },
+    { label: 'Monitors', group: 'Work', go: () => activateSection('monitors') },
+    { label: 'Schedules', group: 'Work', go: () => activateSection('schedules') },
+    { label: 'Keys', group: 'Developers', go: () => activateSection('keys') },
+    { label: 'Endpoints', group: 'Developers', go: () => activateSection('endpoints') },
+    { label: 'Settings', group: 'Settings', go: () => activateSection('settings') },
+  ];
+  let jumpMatches = [];
+  let jumpActive = -1;
+
+  function closeJump() {
+    jumpList.hidden = true;
+    jumpInput.setAttribute('aria-expanded', 'false');
+    jumpActive = -1;
+  }
+
+  function markJumpActive() {
+    [...jumpList.children].forEach((child, index) => {
+      child.classList.toggle('active', index === jumpActive);
+    });
+  }
+
+  function renderJump() {
+    const query = jumpInput.value.trim().toLowerCase();
+    jumpMatches = jumpTargets.filter((target) => target.label.toLowerCase().includes(query));
+    jumpList.replaceChildren();
+    jumpActive = jumpMatches.length > 0 ? 0 : -1;
+    for (const target of jumpMatches) {
+      const item = el('li');
+      item.setAttribute('role', 'option');
+      const group = el('span', target.group);
+      group.className = 'jump-group';
+      item.append(el('span', target.label), group);
+      item.addEventListener('mousedown', (event) => {
+        event.preventDefault();
+        goJump(target);
+      });
+      jumpList.append(item);
+    }
+    if (jumpMatches.length === 0) {
+      const empty = el('li', 'No section or mode matches.');
+      empty.className = 'jump-empty';
+      jumpList.append(empty);
+    }
+    jumpList.hidden = false;
+    jumpInput.setAttribute('aria-expanded', 'true');
+    markJumpActive();
+  }
+
+  function goJump(target) {
+    closeJump();
+    jumpInput.value = '';
+    target.go();
+    jumpInput.blur();
+  }
+
+  jumpInput.addEventListener('input', renderJump);
+  jumpInput.addEventListener('focus', renderJump);
+  jumpInput.addEventListener('blur', () => {
+    // A click on a result lands first (it is handled on mousedown);
+    // this only closes the list when focus simply leaves the box.
+    setTimeout(closeJump, 120);
+  });
+  jumpInput.addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (jumpMatches.length === 0) return;
+      jumpActive = (
+        jumpActive + (event.key === 'ArrowDown' ? 1 : -1) + jumpMatches.length
+      ) % jumpMatches.length;
+      markJumpActive();
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      if (jumpActive >= 0 && jumpMatches[jumpActive]) goJump(jumpMatches[jumpActive]);
+    } else if (event.key === 'Escape') {
+      closeJump();
+      jumpInput.blur();
+    }
+  });
+  document.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      jumpInput.focus();
+      jumpInput.select();
+    }
+  });
+  document.addEventListener('click', (event) => {
+    if (event.target && event.target.closest && !event.target.closest('.jump')) closeJump();
+  });
 
   // --- Recent addresses ---------------------------------------------------
   //
@@ -637,6 +821,34 @@
       for (const warning of result.warnings) box.append(el('p', warning));
       section.append(box);
     }
+
+    const actionsRow = el('div');
+    actionsRow.className = 'result-actions';
+    const copyButton = el('button', 'Copy markdown');
+    copyButton.type = 'button';
+    copyButton.className = 'quiet';
+    copyButton.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(result.markdown || '');
+        status.textContent = 'The markdown is on your clipboard.';
+      } catch (error) {
+        status.textContent = 'Copy the markdown by hand from the box below.';
+      }
+    });
+    const downloadButton = el('button', 'Download');
+    downloadButton.type = 'button';
+    downloadButton.className = 'quiet';
+    downloadButton.addEventListener('click', () => {
+      const blob = new Blob([result.markdown || ''], { type: 'text/markdown' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download =
+        (result.title || 'page').replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) + '.md';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 4000);
+    });
+    actionsRow.append(copyButton, downloadButton);
+    section.append(actionsRow);
 
     const pre = el('pre', result.markdown || '(no content extracted)');
     pre.className = 'markdown';
@@ -883,6 +1095,7 @@
       jobStatus.textContent = '';
     } finally {
       jobButton.disabled = false;
+      void refreshNavBadges();
     }
   }
 
@@ -1797,8 +2010,29 @@
     return lines.join('\n');
   }
 
+  // The top bar's breadcrumb names where the reader is, and the
+  // endpoint the current view works with, read from the same
+  // request the code box shows.
+  const crumbSectionNames = {
+    play: 'Play', jobs: 'Jobs', library: 'Library', monitors: 'Monitors',
+    schedules: 'Schedules', keys: 'Keys', endpoints: 'Endpoints', settings: 'Settings',
+  };
+
+  function updateCrumb(request) {
+    const inPlay = activeSection === 'play';
+    document.getElementById('crumb-section').textContent =
+      inPlay ? 'Play' : crumbSectionNames[activeSection];
+    document.getElementById('crumb-sep').hidden = !inPlay;
+    const view = document.getElementById('crumb-view');
+    view.hidden = !inPlay;
+    if (inPlay) view.textContent = playHeads[activeTab][0];
+    document.getElementById('crumb-endpoint').textContent =
+      request ? request.method + ' ' + request.path : '';
+  }
+
   function updateSnippet() {
     const request = playgroundRequest();
+    updateCrumb(request);
     if (snippetLanguage.value === 'javascript') snippetOutput.value = javascriptSnippet(request);
     else if (snippetLanguage.value === 'python') snippetOutput.value = pythonSnippet(request);
     else snippetOutput.value = curlSnippet(request);
@@ -2095,6 +2329,7 @@
         return;
       }
       renderJobs(data.jobs || []);
+      setNavBadge('jobs', data.count || 0);
       status.textContent = data.count + (data.count === 1 ? ' job.' : ' jobs.');
       if (jobsTimer) {
         clearTimeout(jobsTimer);
@@ -2123,10 +2358,11 @@
       if (job.status === 'queued' || job.status === 'running') {
         buttons.push(smallButton('Cancel', async () => {
           const { ok } = await deleteJson('/api/' + job.kind + '/' + job.id);
-          status.textContent = ok
+          const message = ok
             ? 'Cancellation requested for the ' + job.kind + ' job. It stops at the next page boundary.'
             : 'The cancellation could not be sent.';
-          void loadJobs();
+          await loadJobs();
+          status.textContent = message;
         }));
       }
       return [
@@ -2259,6 +2495,7 @@
         return;
       }
       const monitors = data.monitors || [];
+      setNavBadge('monitors', monitors.length);
       output.replaceChildren();
       if (monitors.length === 0) {
         emptyState(output, 'No monitors yet. Add the first one with the form above: give the address of a page and how often to check it.', 'Add the first monitor above', () => document.getElementById('monitor-url-input').focus());

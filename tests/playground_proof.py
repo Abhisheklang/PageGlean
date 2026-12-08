@@ -1,6 +1,7 @@
 """Chromium proof for the whole playground: the welcome tour, the
 Settings view and the model choice, the guided first-time prompts,
-the error presentation, recent addresses, dark mode, and the app
+the error presentation, recent addresses, the theme set from
+Settings, the sidebar badges, the jump-to search, and the app
 sections (Jobs, Library, Monitors, Schedules, Keys) against live
 fixture data.
 
@@ -113,8 +114,8 @@ def main():
         if not page.locator("#settings-api-key").is_visible():
             fail("settings does not hold the API key field")
         passed("no-front-key-field")
-        wait_text(page, "#server-status", "none configured")
-        passed("status-line-unconfigured")
+        wait_text(page, "#server-status", "Server up")
+        passed("status-line")
         wait_text(page, "#settings-llm-status", "No language model provider is configured")
         if not page.locator("#settings-model").is_disabled():
             fail("model select should be disabled with no provider configured")
@@ -145,6 +146,11 @@ def main():
 
         # --- Scrape and recents --------------------------------------
         page.click("#tab-scrape")
+        if page.inner_text("#crumb-view") != "Scrape":
+            fail("the breadcrumb does not name the Scrape mode")
+        if "POST /api/scrape" not in page.inner_text("#crumb-endpoint"):
+            fail("the top bar does not name the scrape endpoint")
+        passed("breadcrumb")
         page.fill("#url-input", article)
         page.click("#submit-button")
         wait_text(page, "#output", "Gardens of the North")
@@ -176,6 +182,10 @@ def main():
         if "done" not in page.inner_text("#jobs-output"):
             fail("the finished crawl is not shown as done in Jobs")
         passed("jobs-list")
+        wait_visible(page, "#nav-badge-jobs")
+        if int(page.inner_text("#nav-badge-jobs")) < 1:
+            fail("the Jobs sidebar badge does not show the live job count")
+        passed("nav-badge-jobs")
         page.click("#jobs-output >> text=View results")
         wait_text(page, "#job-detail", "Results")
         passed("jobs-results")
@@ -198,6 +208,10 @@ def main():
         wait_text(page, "#monitors-status", "Now watching")
         wait_text(page, "#monitors-output", article)
         passed("monitor-create")
+        wait_visible(page, "#nav-badge-monitors")
+        if page.inner_text("#nav-badge-monitors") != "1":
+            fail("the Monitors sidebar badge does not show the live monitor count")
+        passed("nav-badge-monitors")
         page.click("#monitors-output >> text=Check now")
         wait_text(page, "#monitors-status", "Check finished", timeout_s=60)
         passed("monitor-check")
@@ -246,6 +260,17 @@ def main():
         passed("keys-revoke")
         shot(page, shots, "keys-dashboard.png")
 
+        # --- Jump-to search -------------------------------------------
+        page.keyboard.press("Control+k")
+        page.fill("#jump-input", "endpoints")
+        wait_visible(page, "#jump-list")
+        page.keyboard.press("Enter")
+        wait_visible(page, "#panel-endpoints")
+        wait_text(page, "#endpoints-status", "endpoints read")
+        if page.inner_text("#crumb-section") != "Endpoints":
+            fail("the breadcrumb does not name the Endpoints section")
+        passed("jump-search")
+
         # --- Error presentation: blocked address -----------------------
         # On the strict server, whose destination policy is on (the
         # plain server allows private addresses for the fixture site,
@@ -265,15 +290,22 @@ def main():
         passed("error-blocked-address")
         strict_page.close()
 
-        # --- Dark mode ---------------------------------------------------
-        page.click("#section-play")
-        page.click("#tab-scrape")
-        page.click("#theme-toggle")
+        # --- Theme: set in Settings, and only there ---------------------
+        if page.locator("#theme-toggle").count() != 0:
+            fail("a theme control still sits in the chrome")
+        if page.locator(".sidebar-footer select").count() != 0:
+            fail("the sidebar footer carries a control besides the Settings entry")
+        passed("theme-only-in-settings")
+        page.click("#section-settings")
+        page.select_option("#settings-theme", "dark")
         page.wait_for_timeout(300)
         if page.locator("html").get_attribute("data-theme") != "dark":
-            fail("the theme toggle did not set the dark theme")
+            fail("the Settings theme choice did not set the dark theme")
         if "logo-dark.svg" not in (page.locator("#brand-mark").get_attribute("src") or ""):
-            fail("the header mark did not swap to the dark master")
+            fail("the sidebar mark did not swap to the dark master")
+        passed("theme-dark-from-settings")
+        page.click("#section-play")
+        page.click("#tab-scrape")
         page.fill("#url-input", article)
         page.click("#submit-button")
         wait_text(page, "#output", "Gardens of the North")
@@ -283,11 +315,15 @@ def main():
         if page.locator("html").get_attribute("data-theme") != "dark":
             fail("the dark theme did not persist across a reload")
         passed("dark-mode-persists")
-        page.click("#theme-toggle")
+        page.click("#section-settings")
+        if page.input_value("#settings-theme") != "dark":
+            fail("the Settings theme choice does not agree with the applied theme after a reload")
+        passed("theme-settings-agree")
+        page.select_option("#settings-theme", "light")
         page.wait_for_timeout(300)
         if page.locator("html").get_attribute("data-theme") != "light":
-            fail("the theme toggle did not return to light")
-        passed("theme-toggle-back")
+            fail("the Settings theme choice did not return to light")
+        passed("theme-back-to-light")
 
         # --- Layout captures (inspected by the agent, not asserted) -----
         for view, button in [
@@ -325,9 +361,12 @@ def main():
         page.click("#tab-extract")
         page.wait_for_timeout(600)
         shot(page, shots, "layout-m-play-extract.png")
-        page.click("#theme-toggle")
+        page.click("#section-settings")
+        page.select_option("#settings-theme", "dark")
         page.wait_for_timeout(400)
         shot(page, shots, "layout-m-dark.png")
+        page.select_option("#settings-theme", "light")
+        page.wait_for_timeout(300)
         passed("layout-captures")
         context.close()
 
@@ -338,7 +377,7 @@ def main():
         page.goto(llm_url + "/")
         wait_visible(page, "#tour")
         page.click("#tour-skip")
-        wait_text(page, "#server-status", "AI provider")
+        wait_text(page, "#server-status", "Server up")
         page.click("#section-settings")
         wait_text(page, "#settings-llm-status", "custom endpoint")
         models = page.locator("#settings-model option").all_text_contents()

@@ -155,9 +155,13 @@ def main():
             page.screenshot(path=str(OUT / "schema-builder.png"))
             print("wrote schema-builder.png")
 
-            # The dark theme over a finished scrape.
+            # The dark theme over a finished scrape. The theme is
+            # set in Settings, the only place it lives.
+            page.click("#section-settings")
+            page.select_option("#settings-theme", "dark")
+            page.wait_for_timeout(300)
+            page.click("#section-play")
             page.click("#tab-scrape")
-            page.click("#theme-toggle")
             page.wait_for_timeout(400)
             page.locator("#output").scroll_into_view_if_needed()
             page.wait_for_timeout(300)
