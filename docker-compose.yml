@@ -5,4 +5,21 @@ services:
       - "3000:3000"
     environment:
       PORT: "3000"
-    restart: unless-stopped
+    user: "node"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      # Chromium and the renderer need writable temporary space even
+      # though the image filesystem is read-only.
+      - /tmp:size=512m
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 256
+    ulimits:
+      nofile:
+        soft: 1024
+        hard: 4096
+    restart: "on-failure:3"
