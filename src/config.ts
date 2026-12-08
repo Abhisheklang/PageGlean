@@ -94,6 +94,11 @@ export interface AppConfig {
   // when asked to (PAGEGLEAN_TRANSCRIBE_MAX_EMBEDDED, default 3).
   // Bounds the provider calls and the fetch work one page can cause.
   transcribeMaxEmbedded: number;
+  // The path of a Quarry pages.jsonl file the export endpoint appends
+  // to, when the operator points it at a Quarry checkout's data file
+  // (PAGEGLEAN_QUARRY_PAGES_PATH). Null when unset: the export then
+  // only returns the records, and the operator files them by hand.
+  quarryPagesPath: string | null;
 }
 
 function readInt(
@@ -289,5 +294,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     llm,
     transcription,
     transcribeMaxEmbedded: readInt(env, 'PAGEGLEAN_TRANSCRIBE_MAX_EMBEDDED', 3, 1, 10),
+    quarryPagesPath: readOptionalString(env, 'PAGEGLEAN_QUARRY_PAGES_PATH'),
   };
 }

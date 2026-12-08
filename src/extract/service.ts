@@ -252,7 +252,18 @@ export class ExtractService {
     schema: ExtractionSchema,
     options: ExtractOptions = {},
   ): Promise<ExtractResult> {
-    const internal = await this.scrapeService.scrapeInternal(url);
+    // A recipe can carry browser actions: the steps that make this
+    // site's pages readable (a click that reveals a value, a typed
+    // search). They run as part of the scrape the extraction reads,
+    // and the result's warnings say they ran.
+    const host = hostOfUrl(url);
+    const savedRecipe = host ? await this.recipes.get(host) : null;
+    const recipeActions =
+      savedRecipe?.actions && savedRecipe.actions.length > 0 ? savedRecipe.actions : undefined;
+    const internal = await this.scrapeService.scrapeInternal(
+      url,
+      recipeActions ? { actions: recipeActions } : {},
+    );
     const outcome = extractFromHtml(internal.html, schema);
     const { recipeUsed, recipeHealed } = await this.applyRecipe(
       internal.html,
@@ -272,7 +283,14 @@ export class ExtractService {
         qualityScore: internal.result.quality.score,
         recipeUsed,
         recipeHealed,
-        warnings: [...internal.result.warnings],
+        warnings: [
+          ...internal.result.warnings,
+          ...(recipeActions
+            ? [
+                `The recipe saved for this site carries ${recipeActions.length} browser action${recipeActions.length === 1 ? '' : 's'}, which ran before the page was read.`,
+              ]
+            : []),
+        ],
         title: internal.result.title,
         fetchedAt: new Date().toISOString(),
       },

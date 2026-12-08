@@ -96,8 +96,14 @@
   const button = document.getElementById('submit-button');
   const status = document.getElementById('status');
   const output = document.getElementById('output');
+  // The last scrape and extraction results shown, kept so a shareable
+  // link can carry the reference of the stored snapshot behind the
+  // result on screen.
+  let lastScrapeResult = null;
+  let lastExtractResult = null;
 
   function showResult(result) {
+    lastScrapeResult = result;
     output.replaceChildren();
     const section = el('section');
     section.className = 'result';
@@ -133,7 +139,25 @@
 
     const pre = el('pre', result.markdown || '(no content extracted)');
     pre.className = 'markdown';
-    section.append(pre);
+    if (typeof result.html === 'string') {
+      // The playground asks for the raw HTML with every scrape, so the
+      // page as fetched stands beside the markdown it became.
+      const panes = el('div');
+      panes.className = 'result-panes';
+      const markdownBox = el('div');
+      markdownBox.append(el('h3', 'Cleaned markdown'), pre);
+      const htmlBox = el('div');
+      const htmlPre = el('pre', result.html || '(no HTML)');
+      htmlPre.className = 'markdown';
+      htmlBox.append(
+        el('h3', 'Raw HTML' + (result.htmlTruncated ? ', cut at 1,000,000 characters' : '')),
+        htmlPre,
+      );
+      panes.append(markdownBox, htmlBox);
+      section.append(panes);
+    } else {
+      section.append(pre);
+    }
     output.append(section);
   }
 
@@ -141,11 +165,23 @@
     event.preventDefault();
     const url = input.value.trim();
     if (!url) return;
+    const actions = readActionRows();
+    if (actions === null) {
+      status.textContent = 'Fix the browser actions first.';
+      return;
+    }
     button.disabled = true;
     status.textContent = 'Fetching and cleaning the page...';
     output.replaceChildren();
     try {
-      const { ok, data } = await postJson('/api/scrape', { url });
+      const { ok, data } = await postJson('/api/scrape', {
+        url,
+        includeHtml: true,
+        ...(document.getElementById('scrape-transcribe').checked
+          ? { transcribeMedia: true }
+          : {}),
+        ...(actions ? { actions } : {}),
+      });
       if (!ok) {
         showError(output, data.error ? data.error.code : 'ERROR', data.error ? data.error.message : 'The scrape failed.');
         status.textContent = '';
@@ -160,6 +196,120 @@
       button.disabled = false;
     }
   });
+
+  // --- Browser actions editor -----------------------------------------
+
+  const actionRows = document.getElementById('action-rows');
+  const actionStatus = document.getElementById('action-status');
+  let actionRowSequence = 0;
+
+  function actionControl(labelText, control, className) {
+    const wrapper = el('div');
+    wrapper.className = className ? 'field ' + className : 'field';
+    const label = el('label', labelText);
+    label.htmlFor = control.id;
+    wrapper.append(label, control);
+    return wrapper;
+  }
+
+  function addActionRow(action) {
+    const row = el('div');
+    row.className = 'action-row';
+    const idBase = 'action-' + (++actionRowSequence);
+
+    const typeSelect = document.createElement('select');
+    typeSelect.id = idBase + '-type';
+    typeSelect.className = 'action-type';
+    for (const [value, text] of [
+      ['wait', 'Wait'],
+      ['scroll', 'Scroll'],
+      ['click', 'Click an element'],
+      ['type', 'Type into a field'],
+    ]) {
+      const option = el('option', text);
+      option.value = value;
+      typeSelect.append(option);
+    }
+    if (action && action.type) typeSelect.value = action.type;
+
+    const selectorInput = document.createElement('input');
+    selectorInput.type = 'text';
+    selectorInput.id = idBase + '-selector';
+    selectorInput.className = 'action-selector';
+    selectorInput.placeholder = '#reveal-btn';
+    selectorInput.autocomplete = 'off';
+    if (action && action.selector) selectorInput.value = action.selector;
+
+    const textInput = document.createElement('input');
+    textInput.type = 'text';
+    textInput.id = idBase + '-text';
+    textInput.className = 'action-text';
+    textInput.autocomplete = 'off';
+    if (action && action.text) textInput.value = action.text;
+
+    const amountInput = document.createElement('input');
+    amountInput.type = 'number';
+    amountInput.id = idBase + '-amount';
+    amountInput.className = 'action-amount';
+    if (action && action.type === 'wait' && action.ms !== undefined) amountInput.value = String(action.ms);
+    if (action && action.type === 'scroll' && action.amount !== undefined) amountInput.value = String(action.amount);
+
+    const removeButton = el('button', 'Remove action');
+    removeButton.type = 'button';
+    removeButton.addEventListener('click', () => {
+      row.remove();
+      refreshPlaygroundTools();
+    });
+
+    row.append(
+      actionControl('Action', typeSelect),
+      actionControl('Element selector, for click and type', selectorInput),
+      actionControl('Text to type', textInput),
+      actionControl('Milliseconds to wait, or pixels to scroll', amountInput),
+      removeButton,
+    );
+    actionRows.append(row);
+    refreshPlaygroundTools();
+  }
+
+  document.getElementById('action-add').addEventListener('click', () => addActionRow(null));
+
+  // Reads the editor into the actions array the scrape request takes.
+  // Returns undefined when no steps are defined, and null when a step
+  // is incomplete (the status line says which and the scrape does not
+  // run). With quiet set, an incomplete editor reads as no steps,
+  // which is what the code snippet and the shareable link use.
+  function readActionRows(quiet) {
+    const actions = [];
+    for (const row of actionRows.querySelectorAll('.action-row')) {
+      const type = row.querySelector('.action-type').value;
+      const selector = row.querySelector('.action-selector').value.trim();
+      const text = row.querySelector('.action-text').value;
+      const amountRaw = row.querySelector('.action-amount').value;
+      const amount = amountRaw === '' ? undefined : Number(amountRaw);
+      if (type === 'wait') {
+        actions.push({ type: 'wait', ms: amount === undefined ? 1000 : amount });
+      } else if (type === 'scroll') {
+        actions.push(amount === undefined ? { type: 'scroll' } : { type: 'scroll', amount });
+      } else if (type === 'click' || type === 'type') {
+        if (!selector) {
+          if (!quiet) actionStatus.textContent = 'A click or type action needs the selector of its element.';
+          return quiet ? undefined : null;
+        }
+        if (type === 'click') actions.push({ type: 'click', selector });
+        else actions.push({ type: 'type', selector, text });
+      }
+    }
+    if (!quiet) actionStatus.textContent = '';
+    return actions.length > 0 ? actions : undefined;
+  }
+
+  function restoreActionRows(actions) {
+    actionRows.replaceChildren();
+    if (Array.isArray(actions)) {
+      for (const action of actions) addActionRow(action);
+    }
+  }
 
   // --- Jobs (crawl and batch share the polling and rendering) -----------
 
@@ -310,6 +460,56 @@
 
   // --- Extract ------------------------------------------------------------
 
+  function renderExtractResult(data) {
+    lastExtractResult = data;
+    const section = el('section');
+    section.className = 'result';
+    section.append(el('h2', 'Extracted fields'));
+    const meta = el('p',
+      data.finalUrl + '  ·  Quality score ' + data.qualityScore + ' of 100' +
+      (data.recipeUsed ? '  ·  A saved recipe for this site was used' : '') +
+      (data.recipeHealed && data.recipeHealed.length > 0
+        ? '  ·  Recipe healed for: ' + data.recipeHealed.join(', ')
+        : ''));
+    meta.className = 'page-meta';
+    section.append(meta);
+
+    const table = el('table');
+    table.className = 'receipt';
+    const head = document.createElement('thead');
+    const headRow = document.createElement('tr');
+    for (const label of ['Field', 'Value', 'Found in']) {
+      headRow.append(el('th', label));
+    }
+    head.append(headRow);
+    table.append(head);
+    const body = document.createElement('tbody');
+    const fields = Object.keys(data.fieldSources);
+    for (const missing of data.missing) {
+      if (!fields.includes(missing)) fields.push(missing);
+    }
+    const valueAt = (path) => path.split('.').reduce(
+      (current, part) => (current && typeof current === 'object' ? current[part] : undefined),
+      data.data,
+    );
+    for (const field of fields) {
+      const row = document.createElement('tr');
+      const value = valueAt(field);
+      const shown = value === undefined || value === null
+        ? 'not found'
+        : typeof value === 'object' ? JSON.stringify(value) : String(value);
+      row.append(
+        el('td', field),
+        el('td', shown),
+        el('td', data.fieldSources[field] || 'not found'),
+      );
+      body.append(row);
+    }
+    table.append(body);
+    section.append(table);
+    return section;
+  }
+
   const extractForm = document.getElementById('extract-form');
   extractForm.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -326,60 +526,37 @@
       return;
     }
     extractButton.disabled = true;
-    extractStatus.textContent = 'Reading the page and extracting the fields...';
     extractOutput.replaceChildren();
     try {
+      // Picked fields first: their selectors are saved as the recipe
+      // for this site, so the extraction below reads the values from
+      // the elements that were picked.
+      const picks = picksForSchema(schema);
+      if (Object.keys(picks).length > 0) {
+        extractStatus.textContent = 'Saving the picked selectors as the recipe for this site...';
+        // Browser actions defined on the Scrape tab are saved with
+        // the recipe, so an extraction for this site runs the same
+        // steps that made the page readable when the fields were
+        // picked.
+        const currentActions = readActionRows(true);
+        const saved = await postJson('/api/recipes', {
+          url,
+          fields: picks,
+          ...(currentActions ? { actions: currentActions } : {}),
+        });
+        if (!saved.ok) {
+          showError(extractOutput, saved.data.error ? saved.data.error.code : 'ERROR', saved.data.error ? saved.data.error.message : 'The picked selectors could not be saved.');
+          extractStatus.textContent = '';
+          return;
+        }
+      }
+      extractStatus.textContent = 'Reading the page and extracting the fields...';
       const { ok, data } = await postJson('/api/extract', { url, schema });
       if (!ok) {
         showError(extractOutput, data.error ? data.error.code : 'ERROR', data.error ? data.error.message : 'The extraction failed.');
         extractStatus.textContent = '';
       } else {
-        const section = el('section');
-        section.className = 'result';
-        section.append(el('h2', 'Extracted fields'));
-        const meta = el('p',
-          data.finalUrl + '  ·  Quality score ' + data.qualityScore + ' of 100' +
-          (data.recipeUsed ? '  ·  A saved recipe for this site was used' : '') +
-          (data.recipeHealed && data.recipeHealed.length > 0
-            ? '  ·  Recipe healed for: ' + data.recipeHealed.join(', ')
-            : ''));
-        meta.className = 'page-meta';
-        section.append(meta);
-
-        const table = el('table');
-        table.className = 'receipt';
-        const head = document.createElement('thead');
-        const headRow = document.createElement('tr');
-        for (const label of ['Field', 'Value', 'Found in']) {
-          headRow.append(el('th', label));
-        }
-        head.append(headRow);
-        table.append(head);
-        const body = document.createElement('tbody');
-        const fields = Object.keys(data.fieldSources);
-        for (const missing of data.missing) {
-          if (!fields.includes(missing)) fields.push(missing);
-        }
-        const valueAt = (path) => path.split('.').reduce(
-          (current, part) => (current && typeof current === 'object' ? current[part] : undefined),
-          data.data,
-        );
-        for (const field of fields) {
-          const row = document.createElement('tr');
-          const value = valueAt(field);
-          const shown = value === undefined || value === null
-            ? 'not found'
-            : typeof value === 'object' ? JSON.stringify(value) : String(value);
-          row.append(
-            el('td', field),
-            el('td', shown),
-            el('td', data.fieldSources[field] || 'not found'),
-          );
-          body.append(row);
-        }
-        table.append(body);
-        section.append(table);
-        extractOutput.append(section);
+        extractOutput.append(renderExtractResult(data));
         extractStatus.textContent = 'Done.';
       }
     } catch (error) {
@@ -397,6 +574,12 @@
   const schemaBuilderStatus = document.getElementById('schema-builder-status');
   let playgroundToolsReady = false;
   let schemaFields = [];
+  // Picked fields from the page-pick mode, declared here because the
+  // builder's pruning runs during setup, before the pick section
+  // below: field name to CSS selector, and field name to a short
+  // sample of the element's text.
+  let pickedSelectors = {};
+  let pickedSamples = {};
   let schemaRowSequence = 0;
   let syncingSchemaBuilder = false;
 
@@ -539,6 +722,7 @@
     schemaTextarea.value = JSON.stringify({ type: 'object', fields }, null, 2);
     syncingSchemaBuilder = false;
     schemaBuilderStatus.textContent = '';
+    prunePicks();
     refreshPlaygroundTools();
   }
 
@@ -566,6 +750,7 @@
       schemaFields = Object.entries(parsed.fields).map(([name, spec]) => builderFieldFromSpec(name, spec));
       renderSchemaBuilder();
       schemaBuilderStatus.textContent = '';
+      prunePicks();
     } catch (error) {
       if (showProblem) {
         schemaBuilderStatus.textContent = 'The builder is showing the last valid schema because the JSON is not valid or is not an object schema.';
@@ -591,6 +776,219 @@
   });
   schemaTextarea.addEventListener('input', () => loadSchemaBuilderFromJson(true));
   loadSchemaBuilderFromJson(false);
+
+  // --- Page-pick mode -----------------------------------------------------
+
+  // A pick lives only while its field is in the schema builder under
+  // the same name: renaming or removing the field drops the pick, and
+  // the status line says so. The state itself is declared with the
+  // schema builder above.
+  const pickFrame = document.getElementById('pick-frame');
+  const pickStatus = document.getElementById('pick-status');
+  const pickList = document.getElementById('pick-list');
+  const pickClearButton = document.getElementById('pick-clear');
+  let pickLoadCount = 0;
+  let pickHighlighted = null;
+
+  function renderPickList() {
+    pickList.replaceChildren();
+    for (const [name, selector] of Object.entries(pickedSelectors)) {
+      const sample = pickedSamples[name] ? ' (' + pickedSamples[name] + ')' : '';
+      pickList.append(el('li', name + ' -> ' + selector + sample));
+    }
+    pickClearButton.hidden = Object.keys(pickedSelectors).length === 0;
+  }
+
+  function prunePicks() {
+    if (Object.keys(pickedSelectors).length === 0) return;
+    const names = new Set(schemaFields.map((field) => field.name));
+    const dropped = [];
+    for (const name of Object.keys(pickedSelectors)) {
+      if (!names.has(name)) {
+        delete pickedSelectors[name];
+        delete pickedSamples[name];
+        dropped.push(name);
+      }
+    }
+    if (dropped.length > 0) {
+      pickStatus.textContent =
+        'The picked field ' + dropped.join(', ') + ' was renamed or removed in the builder, so its selector was dropped.';
+      renderPickList();
+    }
+  }
+
+  function picksForSchema(schema) {
+    const picks = {};
+    if (!schema || typeof schema !== 'object' || !schema.fields) return picks;
+    for (const [name, selector] of Object.entries(pickedSelectors)) {
+      if (Object.prototype.hasOwnProperty.call(schema.fields, name)) picks[name] = selector;
+    }
+    return picks;
+  }
+
+  pickClearButton.addEventListener('click', () => {
+    pickedSelectors = {};
+    pickedSamples = {};
+    renderPickList();
+    pickStatus.textContent = 'The picked fields were cleared. The schema fields themselves are unchanged.';
+  });
+
+  function cssEscapePart(value) {
+    if (window.CSS && typeof window.CSS.escape === 'function') return window.CSS.escape(value);
+    return value.replace(/[^a-zA-Z0-9_-]/g, (character) => '\\' + character);
+  }
+
+  // A selector for one element, built the way the server builds them
+  // for recipes: a unique id on its own when there is one, otherwise a
+  // path of tag, classes and position among same-tag siblings, checked
+  // against the document at each step until it names one element.
+  function uniqueSelector(doc, element) {
+    if (element.id && doc.querySelectorAll('#' + cssEscapePart(element.id)).length === 1) {
+      return '#' + cssEscapePart(element.id);
+    }
+    const path = [];
+    let node = element;
+    while (node && node !== doc.body && node.nodeType === 1) {
+      let segment = node.tagName.toLowerCase();
+      const classes = Array.from(node.classList || []).filter((name) =>
+        /^[A-Za-z_][A-Za-z0-9_-]*$/.test(name),
+      );
+      if (classes.length > 0) {
+        segment += classes.map((name) => '.' + cssEscapePart(name)).join('');
+      }
+      const parent = node.parentElement;
+      if (parent) {
+        const sameTag = Array.from(parent.children).filter((sibling) => sibling.tagName === node.tagName);
+        if (sameTag.length > 1) segment += ':nth-of-type(' + (sameTag.indexOf(node) + 1) + ')';
+      }
+      path.unshift(segment);
+      const selector = path.join(' > ');
+      if (doc.querySelectorAll(selector).length === 1) return selector;
+      node = node.parentElement;
+    }
+    return path.join(' > ');
+  }
+
+  function pickFieldName(element) {
+    const clean = (raw) =>
+      String(raw || '')
+        .trim()
+        .replace(/[^A-Za-z0-9_-]+/g, '_')
+        .replace(/^[^A-Za-z_]+/, '');
+    let name = clean(element.id) || clean(element.getAttribute && element.getAttribute('itemprop'));
+    if (!name) {
+      const classes = Array.from(element.classList || []);
+      for (const candidate of classes) {
+        if (/^[A-Za-z_][A-Za-z0-9_-]*$/.test(candidate)) {
+          name = candidate;
+          break;
+        }
+      }
+    }
+    if (!name) {
+      // The text just before the element, when it ends in a colon,
+      // reads as the field's label: "Price: 129.95" names price.
+      const parent = element.parentElement;
+      if (parent) {
+        const before = (parent.textContent || '').split(element.textContent || '')[0] || '';
+        const match = /([A-Za-z][A-Za-z ]{0,30}):\s*$/.exec(before.trimEnd() + '');
+        if (match) name = clean(match[1].trim().replace(/ +/g, '_')).toLowerCase();
+      }
+    }
+    if (!name) name = 'field';
+    return name;
+  }
+
+  function pickFieldType(element) {
+    const text = (element.textContent || '').trim();
+    if (/^(true|false|yes|no|in stock|out of stock|available|sold out)$/i.test(text)) return 'boolean';
+    const numeric = text.replace(/[£$€¥,\s]/g, '');
+    if (numeric !== '' && /^-?\d+(\.\d+)?$/.test(numeric)) return 'number';
+    return 'string';
+  }
+
+  function pickElement(element) {
+    const doc = pickFrame.contentDocument;
+    if (!doc || !element || element.nodeType !== 1) return;
+    if (element === doc.documentElement || element === doc.body) return;
+    const selector = uniqueSelector(doc, element);
+    let name = pickFieldName(element);
+    // A name the builder already has is the field this pick belongs
+    // to. A name already picked for a different element needs its
+    // own field, so it takes the next free numbered name.
+    if (pickedSelectors[name] && pickedSelectors[name] !== selector) {
+      const taken = new Set(schemaFields.map((field) => field.name));
+      let number = 2;
+      while (taken.has(name + number)) number += 1;
+      name = name + number;
+    }
+    const sample = (element.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+    if (pickedSelectors[name] === selector) {
+      pickStatus.textContent = 'That element is already the field ' + name + '.';
+      return;
+    }
+    if (!schemaFields.some((field) => field.name === name)) {
+      schemaFields.push({
+        name,
+        typeValue: pickFieldType(element),
+        description: '',
+        fields: undefined,
+      });
+      renderSchemaBuilder();
+      updateSchemaFromBuilder();
+    }
+    pickedSelectors[name] = selector;
+    pickedSamples[name] = sample;
+    renderPickList();
+    pickStatus.textContent =
+      'Added the field ' + name + ' from the element ' + selector + '. Run the extraction to read its value.';
+  }
+
+  function wirePickDocument() {
+    const doc = pickFrame.contentDocument;
+    if (!doc || pickFrame.dataset.wiredFor === String(pickLoadCount)) return;
+    pickFrame.dataset.wiredFor = String(pickLoadCount);
+    doc.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      pickElement(event.target);
+    }, true);
+    doc.addEventListener('mouseover', (event) => {
+      if (pickHighlighted && pickHighlighted !== event.target) {
+        pickHighlighted.style.outline = '';
+        pickHighlighted = null;
+      }
+      if (event.target && event.target.nodeType === 1 && event.target !== doc.documentElement && event.target !== doc.body) {
+        pickHighlighted = event.target;
+        pickHighlighted.style.outline = '2px solid #b3541e';
+      }
+    }, true);
+  }
+
+  pickFrame.addEventListener('load', wirePickDocument);
+
+  document.getElementById('pick-load').addEventListener('click', async () => {
+    const url = document.getElementById('extract-url-input').value.trim();
+    if (!url) {
+      pickStatus.textContent = 'Enter the page address above first.';
+      return;
+    }
+    pickStatus.textContent = 'Fetching the page for picking...';
+    try {
+      const { ok, data } = await postJson('/api/pick/preview', { url });
+      if (!ok) {
+        pickStatus.textContent = data.error ? data.error.message : 'The page could not be loaded for picking.';
+        return;
+      }
+      pickLoadCount += 1;
+      pickFrame.hidden = false;
+      pickFrame.srcdoc = data.html;
+      pickStatus.textContent =
+        'Showing ' + data.finalUrl + '. Click an element to add it as a field.';
+    } catch (error) {
+      pickStatus.textContent = 'The request did not reach the server. Check that PageGlean is running and try again.';
+    }
+  });
 
   // --- Endpoints --------------------------------------------------------
 
@@ -674,7 +1072,19 @@
 
   function playgroundRequest() {
     if (activeTab === 'scrape') {
-      return { method: 'POST', path: '/api/scrape', body: { url: controlValue('url-input').trim() } };
+      const actions = readActionRows(true);
+      return {
+        method: 'POST',
+        path: '/api/scrape',
+        body: {
+          url: controlValue('url-input').trim(),
+          includeHtml: true,
+          ...(document.getElementById('scrape-transcribe').checked
+            ? { transcribeMedia: true }
+            : {}),
+          ...(actions ? { actions } : {}),
+        },
+      };
     }
     if (activeTab === 'crawl') {
       return {
@@ -827,11 +1237,26 @@
     const values = {};
     for (const id of stateTextIds[activeTab] || []) values[id] = controlValue(id);
     if (activeTab === 'crawl') values['crawl-external'] = document.getElementById('crawl-external').checked;
+    if (activeTab === 'scrape') {
+      values['scrape-transcribe'] = document.getElementById('scrape-transcribe').checked;
+      values.actions = JSON.stringify(readActionRows(true) || []);
+    }
     if (activeTab === 'keys') {
       values.scopes = [];
       for (const box of document.querySelectorAll('input[name="scopes"]:checked')) values.scopes.push(box.value);
     }
-    return { v: 1, tab: activeTab, values };
+    const state = { v: 1, tab: activeTab, values };
+    // A result reference: when the tab is showing a result that was
+    // stored as a snapshot, the link carries that snapshot's ID, so
+    // opening the link shows the stored result again. Only the ID
+    // travels; keys and tokens never do.
+    if (activeTab === 'scrape' && lastScrapeResult && lastScrapeResult.snapshotId) {
+      state.snapshotId = lastScrapeResult.snapshotId;
+    }
+    if (activeTab === 'extract' && lastExtractResult && lastExtractResult.snapshotId) {
+      state.snapshotId = lastExtractResult.snapshotId;
+    }
+    return state;
   }
 
   function encodePlaygroundState(state) {
@@ -850,15 +1275,86 @@
   }
 
   document.getElementById('share-link-button').addEventListener('click', () => {
-    const encoded = encodePlaygroundState(capturePlaygroundState());
+    const state = capturePlaygroundState();
+    const encoded = encodePlaygroundState(state);
     const url = new URL(window.location.href);
     url.hash = 'playground=' + encoded;
     shareLinkOutput.value = url.toString();
     history.replaceState(null, '', url);
     shareLinkIsCurrent = true;
-    shareStatus.textContent = 'The link is in the address bar and the box below. It holds the tab and form values only.';
+    shareStatus.textContent =
+      'The link is in the address bar and the box below. It holds the tab and form values' +
+      (state.snapshotId ? ', and a reference to the stored result on screen.' : '.');
     shareLinkOutput.select();
   });
+
+  // Shows a stored snapshot as the scrape tab's result, for a
+  // shareable link that carried a result reference. The stored text
+  // is shown as it was archived; the page is not fetched again, and
+  // the view says so.
+  function showStoredScrape(snapshot) {
+    lastScrapeResult = { snapshotId: snapshot.id };
+    output.replaceChildren();
+    const section = el('section');
+    section.className = 'result';
+    section.append(el('h2', 'Stored result'));
+    const meta = el('p', snapshot.url + '  ·  HTTP ' + snapshot.status + '  ·  Fetched ' + snapshot.fetchedAt);
+    meta.className = 'page-meta';
+    section.append(meta);
+    const table = el('table');
+    table.className = 'receipt';
+    const body = document.createElement('tbody');
+    body.append(
+      receiptRow('Engine', snapshot.engine === 'browser' ? 'Browser (page rendered first)' : 'Fetch (plain HTTP)'),
+      receiptRow('Quality score', snapshot.qualityScore + ' of 100'),
+    );
+    table.append(body);
+    section.append(table);
+    const note = el('div');
+    note.className = 'warnings';
+    note.append(el('p', 'This result was restored from the shareable link. It shows the stored snapshot; the page was not fetched again. Run the scrape to read the page as it stands now.'));
+    section.append(note);
+    const pre = el('pre', snapshot.markdown || '(no content extracted)');
+    pre.className = 'markdown';
+    section.append(pre);
+    output.append(section);
+  }
+
+  async function restoreLinkedResult(state) {
+    if (typeof state.snapshotId !== 'string' || state.snapshotId === '') return;
+    if (state.tab === 'scrape') {
+      const { ok, data } = await getJson('/api/snapshots/' + encodeURIComponent(state.snapshotId));
+      if (ok) {
+        showStoredScrape(data);
+        shareStatus.textContent = 'The form and the stored result it points at were restored from the shareable link.';
+      } else {
+        shareStatus.textContent = 'The form was restored from the shareable link. The stored result it points at could not be read; it may have been cleared from the archive.';
+      }
+      return;
+    }
+    if (state.tab === 'extract') {
+      let schema;
+      try {
+        schema = JSON.parse(document.getElementById('extract-schema-input').value);
+      } catch (error) {
+        return;
+      }
+      const extractStatus = document.getElementById('extract-status');
+      const extractOutput = document.getElementById('extract-output');
+      const { ok, data } = await postJson(
+        '/api/snapshots/' + encodeURIComponent(state.snapshotId) + '/reextract',
+        { schema },
+      );
+      if (ok) {
+        extractOutput.replaceChildren();
+        extractOutput.append(renderExtractResult(data));
+        extractStatus.textContent = 'Restored from the shareable link: the extraction was run again over the stored snapshot it points at.';
+        shareStatus.textContent = 'The form and the stored result it points at were restored from the shareable link.';
+      } else {
+        shareStatus.textContent = 'The form was restored from the shareable link. The stored snapshot it points at could not be read; it may have been cleared from the archive.';
+      }
+    }
+  }
 
   function restorePlaygroundState() {
     if (!window.location.hash.startsWith('#playground=')) return;
@@ -871,6 +1367,18 @@
       if (state.tab === 'crawl' && typeof state.values['crawl-external'] === 'boolean') {
         document.getElementById('crawl-external').checked = state.values['crawl-external'];
       }
+      if (state.tab === 'scrape') {
+        if (typeof state.values['scrape-transcribe'] === 'boolean') {
+          document.getElementById('scrape-transcribe').checked = state.values['scrape-transcribe'];
+        }
+        if (typeof state.values.actions === 'string') {
+          try {
+            restoreActionRows(JSON.parse(state.values.actions));
+          } catch (error) {
+            // A link with unreadable actions still restores the rest.
+          }
+        }
+      }
       if (state.tab === 'keys' && Array.isArray(state.values.scopes)) {
         for (const box of document.querySelectorAll('input[name="scopes"]')) {
           box.checked = state.values.scopes.includes(box.value);
@@ -879,6 +1387,7 @@
       if (state.tab === 'extract') loadSchemaBuilderFromJson(false);
       activateTab(state.tab);
       shareStatus.textContent = 'The tab and form values were restored from the shareable link.';
+      void restoreLinkedResult(state);
     } catch (error) {
       shareStatus.textContent = 'The shareable link in the address bar could not be read, so the playground was left as it opened.';
     }

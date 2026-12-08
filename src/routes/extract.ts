@@ -7,6 +7,7 @@ import { RecipeStore, hostOfUrl, normaliseHost } from '../extract/recipes.js';
 import { parseExtractionSchema, type ExtractionSchema } from '../extract/schema.js';
 import { ScrapeError } from '../guard/errors.js';
 import { buildSchemaFromDescriptions } from '../llm/schemas.js';
+import { browserActionsSchema } from '../render/actions.js';
 import type { SnapshotStore } from '../snapshots/store.js';
 import type { ConcurrencyGate } from '../security/inbound.js';
 import { logEvent } from '../security/log.js';
@@ -94,6 +95,10 @@ const recipeRequest = z
     url: urlField.optional(),
     host: z.string().min(1).max(253).optional(),
     fields: recipeFields.optional(),
+    // Browser actions saved with the recipe: an extraction for the
+    // host runs them before reading the page. Validated by the same
+    // schema the scrape endpoint uses for its actions.
+    actions: browserActionsSchema.optional(),
     derive: z
       .object({
         snapshotId: z.string().min(1, 'The derive snapshotId field is empty.'),
@@ -274,7 +279,7 @@ export function registerExtractRoutes(app: Express, deps: ExtractRoutesDeps): vo
       if (!parsed.success) {
         throw new ScrapeError('INVALID_REQUEST', describeIssues(parsed.error));
       }
-      const { url, host, fields, derive } = parsed.data;
+      const { url, host, fields, derive, actions } = parsed.data;
 
       if (derive) {
         if (!snapshots) {
@@ -340,7 +345,7 @@ export function registerExtractRoutes(app: Express, deps: ExtractRoutesDeps): vo
           );
         }
       }
-      const recipe = await recipes.save(recipeHost, fields);
+      const recipe = await recipes.save(recipeHost, fields, actions);
       logEvent('info', 'recipe_saved', { requestId: requestIdOf(response), host: recipeHost });
       response.status(201).json({ recipe });
     } catch (error) {

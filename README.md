@@ -32,6 +32,7 @@ PageGlean runs as a web app with an HTTP API. You can self-host it with Docker, 
 - [Embeddings](#embeddings)
 - [Language model features](#language-model-features)
 - [Media transcription](#media-transcription)
+- [Integrations](#integrations)
 - [Playground](#playground)
 - [Command line](#command-line)
 - [TypeScript SDK](#typescript-sdk)
@@ -123,10 +124,12 @@ The dashboard's Keys tab signs in with the admin token. The sign-in sets a sessi
 - `snapshotId`: the ID under which this scrape was stored in the snapshot archive, when the archive is on and had room for it.
 - `embeddings`: when `includeEmbeddings` was sent and an embeddings endpoint is configured, the model name and one vector per markdown chunk, exactly as the endpoint returned them. See [Embeddings](#embeddings).
 
-Three options change what a scrape does:
+Five options change what a scrape does:
 
 - `actions`: a short list of things to do in the browser before the page is read: wait (at most 10 seconds), scroll by a number of pixels, click an element by CSS selector, or type text into an element by selector. At most 10 actions. Actions run only in the browser renderer, under the same address policy as every other browser request; there is no way to run a script or download a file through them. A scrape that names actions is always read in the browser. An action that fails is named in `actionResults` and in `warnings`, never skipped silently.
 - `includeScreenshot`: when true, the response carries `screenshot`, a base64 PNG of the rendered page's visible area. Screenshots larger than 2 MB are left out, with a warning saying so.
+- `transcribeMedia`: when true, the audio and video files the page embeds are transcribed and their transcripts appended to the markdown, as described under [Media transcription](#media-transcription).
+- `includeHtml`: when true, the response carries `html`, the page's raw HTML as fetched or rendered, cut at 1,000,000 characters with `htmlTruncated` set when the cut removed anything. The playground asks for it with every scrape so the raw page can stand beside the markdown.
 - `privacyMode`: when true, the response carries `networkLog`, one entry for every request PageGlean itself made or decided about while reading the page: the URL, why it was fetched (`page`, `redirect`, `robots` or `subresource`), which engine made it, and the guard's decision. The log covers what PageGlean can see. For a page read by plain fetch that is the whole story: the page, its redirects and its robots.txt. For a browser-rendered page, subresources are counted from the browser's request interception and grouped by host and decision, because a rendered page can request hundreds of files; the log cannot see requests the browser makes outside that interception, such as its own update checks, and it does not list the contents of anything fetched.
 
 A scrape can also ask for `format: "citations"`. The markdown then carries numbered references on its headings, and the response adds a `sources` list with one entry per source: its number, URL, title, fetch time and snapshot ID.
@@ -171,7 +174,9 @@ A recipe is a set of CSS selectors, one per field, saved for a host. When a reci
 - POST /api/recipes with a `derive` object naming a `snapshotId` and a `schema` derives a recipe from an extraction of that snapshot: the selectors the engine inferred for the fields it found become the recipe, for you to confirm.
 - GET /api/recipes lists the saved recipes; GET /api/recipes/{host} reads one; DELETE /api/recipes/{host} removes it.
 
-Recipes heal. When a recipe's selector stops producing a value for a field but the deterministic engine finds the field anyway, the recipe is updated in place: the broken selector is replaced with the one the engine inferred (when it inferred one), a `healedCount` on the recipe goes up, and the extraction response names the field in `recipeHealed`. Recipes are stored as one JSON file, `recipes.json`, in the data directory.
+A recipe can also carry browser actions: send an `actions` list (the same step shapes a scrape takes) with the `fields` form of POST /api/recipes, and an extraction for that host runs the steps in the browser before the page is read, so a value that appears only after a click or a typed input can still be extracted. The extraction response's warnings say the recipe's actions ran. Saving a recipe without an `actions` field leaves any saved actions in place; sending an empty list clears them.
+
+Recipes heal. When a recipe's selector stops producing a value for a field but the deterministic engine finds the field anyway, the recipe is updated in place: the broken selector is replaced with the one the engine inferred (when it inferred one), a `healedCount` on the recipe goes up, and the extraction response names the field in `recipeHealed`. Recipes are stored as one JSON file, `recipes.json`, in the data directory; to share recipes with another PageGlean server, copy that file (or the output of GET /api/recipes) into the other server's data directory.
 
 ## Compare pages
 
@@ -379,13 +384,29 @@ The provider is an OpenAI-compatible transcription endpoint, configured like the
 
 Media embedded in a page is covered by a scrape option: send `transcribeMedia: true` with a scrape and the audio and video files the page embeds are transcribed as well. Each file is fetched through the same robots rules and the same guarded fetch as a page, under the same size cap, and its transcript is appended to the markdown under a heading that names the media address, so a reader can tell which words came from which file; a warning records that the file was sent to the provider and which model transcribed it. At most `PAGEGLEAN_TRANSCRIBE_MAX_EMBEDDED` files are transcribed per scrape (default 3), and a warning says so when a page embeds more. A file that cannot be fetched or transcribed becomes a warning naming it; the page itself is never failed by its embedded media. With no provider configured, the page returns as normal and the warnings name the three settings above.
 
+## Integrations
+
+Two integrations connect PageGlean to other programs. Both are handoffs at the boundary, documented as such; neither is a PageGlean feature in its own right.
+
+**Quarry.** [Quarry](https://github.com/Abhisheklang/quarry) is a separate search engine project that indexes a file of crawled pages: `data/pages.jsonl`, one JSON object per line with exactly five string fields, `url`, `source`, `title`, `headings` and `text`. POST /api/export/quarry turns stored PageGlean results into records of exactly that shape: send a finished crawl or batch job's `jobId`, or a list of `snapshotIds`, and the response holds the records plus the same records as one JSON Lines string in `jsonl`. Save that string as the Quarry checkout's `data/pages.jsonl` (or add to it), then run Quarry's own build step in the Quarry checkout:
+
+```sh
+node src/build-index.ts
+```
+
+When the operator sets `PAGEGLEAN_QUARRY_PAGES_PATH` to a Quarry checkout's `data/pages.jsonl`, the export also appends the records to that file, skipping addresses already in it, and the response reports how many were appended and how many skipped. PageGlean does not index or search anything here; it writes the file format Quarry reads, and Quarry does the rest.
+
+**Ollama.** The `PAGEGLEAN_LLM_PROVIDER=ollama` preset fills the language model and embeddings settings with a local Ollama server's OpenAI-compatible defaults, described under [Language model features](#language-model-features). The models are Ollama's to download and serve; PageGlean only calls the endpoint.
+
 ## Playground
 
 The web page at / is the playground. Its tabs run scrape, crawl, map, batch and extract against the server, manage API keys, and list the API itself:
 
+- The Scrape tab shows the raw HTML beside the cleaned markdown for every scrape (it asks the API for the HTML with the `includeHtml` option), and carries two optional parts of the scrape: a checkbox that transcribes audio and video embedded in the page, and a browser actions editor where wait, scroll, click and type steps are built row by row and sent with the scrape.
 - The Extract tab carries a schema builder beside the schema JSON: add and remove fields, pick each field's type (text, number, yes-or-no, a list of one of those, or nested fields), and write a description. The builder and the JSON stay in step; editing either updates the other, and the extraction runs with the schema they show.
+- The Extract tab also has a page-pick mode. Load the page's address and the server fetches it through the same guarded pipeline as a scrape and returns an inert rendering (POST /api/pick/preview): scripts, event handlers and subresource loads are removed server-side, so nothing in the view runs and nothing is fetched from the site while it is open, and the page is shown in the browser's plain styling rather than the site's own. Clicking an element adds a field to the schema builder with a name and type read from the element, and remembers the CSS selector that finds it. When the extraction runs, the picked selectors are saved as the site's recipe first (with any browser actions defined on the Scrape tab saved alongside them), so the extraction reads the values from the elements that were picked. Renaming or removing a picked field in the builder drops its selector, and the status line says so.
 - A code panel under the tabs shows the request behind the active tab as curl, JavaScript or Python, generated from the values currently in the form. When a key is in the playground, the code uses a PAGEGLEAN_API_KEY placeholder; the key itself is not written into the code.
-- A shareable link button encodes the active tab and its form values into the part of the URL after the hash. Opening the link restores the tab and the form exactly. The API key, the admin token and any generated key are never part of the link.
+- A shareable link button encodes the active tab and its form values into the part of the URL after the hash. Opening the link restores the tab and the form exactly. When a scrape or extraction result is on screen, the link also carries the ID of the stored snapshot behind that result: opening the link then shows the stored scrape again (without fetching the page), or runs the extraction again over the stored snapshot. The API key, the admin token and any generated key are never part of the link.
 - The Endpoints tab lists the API surface read live from GET /api/openapi.json on the server: method, path and what each endpoint does.
 
 ## Command line
@@ -406,7 +427,7 @@ Output is the part a person would pipe onward: a scrape prints its markdown, a c
 
 ## TypeScript SDK
 
-The `sdk/` directory is a TypeScript client for the whole API: a `PageGlean` class with a typed method per endpoint (scrape, extract, compare, inferSchema, ask, entities, crawl and batch with polling and streaming, map, search, parse, snapshots, recipes, monitors, schedules, key management, and the OpenAPI document itself). A refused request throws `PageGleanError` with the server's error code, message and HTTP status.
+The `sdk/` directory is a TypeScript client for the whole API: a `PageGlean` class with a typed method per endpoint (scrape, extract, compare, inferSchema, ask, entities, crawl and batch with polling and streaming, map, search, parse, snapshots, recipes, monitors, schedules, the Quarry export, key management, and the OpenAPI document itself). A refused request throws `PageGleanError` with the server's error code, message and HTTP status.
 
 The SDK is not published to npm; install it from this repository. Build it once:
 
@@ -495,6 +516,7 @@ All configuration is through environment variables.
 | `PAGEGLEAN_TRANSCRIBE_MODEL` | unset | Transcription model name, sent with each transcription request and recorded in the result's warning. |
 | `PAGEGLEAN_TRANSCRIBE_MAX_EMBEDDED` | `3` | Most embedded audio or video files one scrape transcribes when the scrape asks for embedded transcription. |
 | `PAGEGLEAN_LLM_PROVIDER` | unset | Set to `ollama` to fill the language model and embeddings settings with a local Ollama server's defaults, as described under [Language model features](#language-model-features). Any other value is a startup error. |
+| `PAGEGLEAN_QUARRY_PAGES_PATH` | unset | Path of a Quarry checkout's `data/pages.jsonl`. When set, the Quarry export also appends its records to that file, as described under [Integrations](#integrations). |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | unset | When set, fetches to public sites go through the proxy. Hosts listed in `NO_PROXY` are fetched directly. |
 
 ## Development

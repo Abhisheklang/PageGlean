@@ -404,6 +404,12 @@ OPERATIONS.push(
           description: 'A map of field name to CSS selector.',
           additionalProperties: { type: 'string' },
         },
+        actions: {
+          type: 'array',
+          items: { type: 'object' },
+          description:
+            'Browser actions saved with the recipe; an extraction for the host runs them before the page is read.',
+        },
         derive: objectSchema(
           {
             snapshotId: { type: 'string' },
@@ -415,6 +421,32 @@ OPERATIONS.push(
     ),
     status: 201,
     response: 'The saved recipe.',
+  },
+  {
+    method: 'post',
+    path: '/api/export/quarry',
+    summary:
+      'Turn a finished job\u2019s pages or stored snapshots into Quarry page records (url, source, title, headings, text) as JSON Lines.',
+    scope: 'scrape',
+    request: jsonBody(
+      objectSchema({
+        jobId: { type: 'string' },
+        snapshotIds: { type: 'array', items: { type: 'string' }, maxItems: 100 },
+      }),
+      'Send exactly one of jobId or snapshotIds.',
+    ),
+    response:
+      'The records and the same records as one JSON Lines string. When PAGEGLEAN_QUARRY_PAGES_PATH is set, the records are also appended to that file and the response reports how many were appended and how many were skipped as duplicates.',
+  },
+  {
+    method: 'post',
+    path: '/api/pick/preview',
+    summary:
+      'Fetch a page through the guarded pipeline and return an inert, script-stripped rendering for the playground page-pick mode.',
+    scope: 'extract',
+    request: jsonBody(objectSchema({ url: urlField }, ['url'])),
+    response:
+      'The page address it landed on, its title, and the pickable HTML: scripts, handlers and subresource loads removed.',
   },
   {
     method: 'get',

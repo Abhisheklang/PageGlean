@@ -402,6 +402,7 @@ export interface SnapshotList {
 export interface Recipe {
   host: string;
   fields: Record<string, string>;
+  actions?: BrowserAction[];
   createdAt: string;
   updatedAt: string;
   healedCount: number;
@@ -412,6 +413,7 @@ export interface SaveRecipeInput {
   url?: string;
   host?: string;
   fields?: Record<string, string>;
+  actions?: BrowserAction[];
   derive?: { snapshotId: string; schema: ExtractionSchema };
 }
 
@@ -483,6 +485,31 @@ export interface CreateScheduleInput {
   monitorId?: string;
   intervalMs: number;
   crawl?: ScheduleCrawlOptions;
+}
+
+// --- Quarry export ------------------------------------------------------------
+
+export interface QuarryRecord {
+  url: string;
+  source: string;
+  title: string;
+  headings: string;
+  text: string;
+}
+
+export interface QuarryExportInput {
+  jobId?: string;
+  snapshotIds?: string[];
+}
+
+export interface QuarryExportResult {
+  count: number;
+  records: QuarryRecord[];
+  jsonl: string;
+  written: boolean;
+  path: string | null;
+  appended: number;
+  skippedDuplicates: number;
 }
 
 // --- Keys ---------------------------------------------------------------------
@@ -899,6 +926,13 @@ export class PageGlean {
 
   deleteSchedule(id: string): Promise<{ deleted: boolean; id: string }> {
     return this.request(`/api/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+
+  // The Quarry handoff: stored results as Quarry page records. See
+  // the README's integrations section for how the records are used.
+
+  exportToQuarry(input: QuarryExportInput): Promise<QuarryExportResult> {
+    return this.request('/api/export/quarry', { method: 'POST', body: input });
   }
 
   // Key management. These use the adminToken option, never the API
