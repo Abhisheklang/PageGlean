@@ -24,6 +24,7 @@ export interface AppConfig {
   snapshotMaxBytes: number;
   parseMaxBytes: number;
   searchBaseUrl: string;
+  monitorTickMs: number;
 }
 
 function readInt(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
@@ -57,5 +58,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     snapshotMaxBytes: readInt(env, 'PAGEGLEAN_SNAPSHOT_MAX_BYTES', 512 * 1024 * 1024),
     parseMaxBytes: readInt(env, 'PAGEGLEAN_PARSE_MAX_BYTES', 10 * 1024 * 1024),
     searchBaseUrl: env.PAGEGLEAN_SEARCH_BASE_URL || 'https://www.bing.com/search',
+    monitorTickMs: readInt(env, 'PAGEGLEAN_MONITOR_TICK_MS', 5000),
   };
 }
