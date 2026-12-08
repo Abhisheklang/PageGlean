@@ -14,7 +14,40 @@ names the same agent as the plain fetcher.
 """
 
 import json
+import os
 import sys
+from urllib.parse import unquote, urlparse
+
+
+def proxy_from_env(url: str):
+    """Build a Playwright proxy setting from the environment, if one is set.
+
+    Chromium does not read HTTP_PROXY and friends by itself, so without
+    this the browser cannot reach the web on machines that sit behind a
+    proxy, even though the plain fetcher on the Node side can.
+    """
+    scheme = urlparse(url).scheme
+    if scheme == "https":
+        raw = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+    else:
+        raw = os.environ.get("HTTP_PROXY") or os.environ.get("http_proxy")
+    if not raw:
+        return None
+    parsed = urlparse(raw)
+    if not parsed.hostname:
+        return None
+    server = f"{parsed.scheme}://{parsed.hostname}"
+    if parsed.port:
+        server += f":{parsed.port}"
+    proxy = {"server": server}
+    if parsed.username:
+        proxy["username"] = unquote(parsed.username)
+    if parsed.password:
+        proxy["password"] = unquote(parsed.password)
+    bypass = os.environ.get("NO_PROXY") or os.environ.get("no_proxy")
+    if bypass:
+        proxy["bypass"] = bypass
+    return proxy
 
 
 def main() -> int:
@@ -34,7 +67,7 @@ def main() -> int:
 
     try:
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(headless=True)
+            browser = playwright.chromium.launch(headless=True, proxy=proxy_from_env(url))
             try:
                 context = browser.new_context(user_agent=user_agent)
                 page = context.new_page()
