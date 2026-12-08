@@ -344,8 +344,22 @@
 
   let setupPromptResolve = null;
 
+  // The tour and the setup prompt are both cards fixed to the same
+  // corner of the screen. Only one may be open at a time: shown
+  // together, the later card covers the earlier one completely and
+  // its buttons cannot be reached. Opening one closes the other.
+  function hideSetupPrompt() {
+    document.getElementById('setup-prompt').hidden = true;
+    if (setupPromptResolve) {
+      const resolve = setupPromptResolve;
+      setupPromptResolve = null;
+      resolve(false);
+    }
+  }
+
   function showSetupPrompt(kind) {
     return new Promise((resolve) => {
+      document.getElementById('tour').hidden = true;
       setupPromptResolve = resolve;
       const heading = document.getElementById('setup-prompt-heading');
       const text = document.getElementById('setup-prompt-text');
@@ -2299,10 +2313,19 @@
   function everyText(intervalMs) {
     const minutes = Math.round(intervalMs / 60000);
     if (minutes < 60) return minutes + (minutes === 1 ? ' minute' : ' minutes');
-    const hours = Math.round(minutes / 60);
-    if (hours < 24) return hours + (hours === 1 ? ' hour' : ' hours');
-    const days = Math.round(hours / 24);
-    return days + (days === 1 ? ' day' : ' days');
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    if (hours < 24) {
+      let text = hours + (hours === 1 ? ' hour' : ' hours');
+      if (rest > 0) text += ' ' + rest + (rest === 1 ? ' minute' : ' minutes');
+      return text;
+    }
+    const days = Math.floor(hours / 24);
+    const dayRest = hours % 24;
+    let text = days + (days === 1 ? ' day' : ' days');
+    if (dayRest > 0) text += ' ' + dayRest + (dayRest === 1 ? ' hour' : ' hours');
+    if (rest > 0) text += ' ' + rest + (rest === 1 ? ' minute' : ' minutes');
+    return text;
   }
 
   function whenText(iso) {
@@ -2949,6 +2972,7 @@
   }
 
   function showTour() {
+    hideSetupPrompt();
     tourIndex = 0;
     renderTourStep();
     const tour = document.getElementById('tour');

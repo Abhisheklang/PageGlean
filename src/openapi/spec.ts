@@ -35,7 +35,6 @@ const objectSchema = (
   additionalProperties: false,
 });
 
-const stringField = { type: 'string' };
 const urlField = { type: 'string', format: 'uri', maxLength: 4096 };
 const errorResponse = { $ref: '#/components/schemas/Error' };
 

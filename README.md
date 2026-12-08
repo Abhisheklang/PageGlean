@@ -94,7 +94,7 @@ The body must be a JSON object with a url field and any of the options described
 
 The web page at / does the same thing in a browser: an app with sections for playing, jobs, the snapshot library, monitors, schedules, keys, the endpoint list and settings. Paste a URL and read the markdown and the receipt. See [Playground](#playground) for its schema builder, code snippets and shareable links.
 
-The other endpoints share the same error shape and the same safety rules. Their request bodies are capped at 256 KB.
+The other endpoints share the same error shape and the same safety rules. Most request bodies are capped at 32 KB; the endpoints whose bodies carry lists (crawl, map, search, batch, extract, compare, recipes, schema inference, ask and entities) are capped at 256 KB.
 
 The whole API is described as an OpenAPI document at GET /api/openapi.json: every route, method, request shape and error. A test compares the document against the routes the server actually registers, so the two cannot drift apart quietly.
 
