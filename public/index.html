@@ -245,7 +245,7 @@
 
   <section id="panel-jobs" hidden>
     <h2 class="view-title">Jobs</h2>
-    <p class="view-lede">Crawl and batch jobs on this server, newest first, read from GET /api/jobs. A job's pages are read through its results endpoint, and a job that is still queued or running can be cancelled.</p>
+    <p class="view-lede">Crawl and batch jobs on this server, newest first. A job that is still queued or running can be cancelled.</p>
     <button type="button" id="jobs-refresh" class="quiet">Refresh jobs</button>
     <p class="status" id="jobs-status" role="status"></p>
     <div id="jobs-output"></div>
@@ -254,7 +254,7 @@
 
   <section id="panel-library" hidden>
     <h2 class="view-title">Library</h2>
-    <p class="view-lede">The snapshot archive: every page PageGlean has kept on this server, read from GET /api/snapshots. Open one to read its stored markdown, or its stored HTML as it was fetched.</p>
+    <p class="view-lede">The snapshot archive: every page PageGlean has kept on this server. Open one to read its stored markdown, or its stored HTML as it was fetched.</p>
     <button type="button" id="library-refresh" class="quiet">Refresh the archive</button>
     <p class="status" id="library-status" role="status"></p>
     <div id="library-output"></div>
@@ -263,7 +263,7 @@
 
   <section id="panel-monitors" hidden>
     <h2 class="view-title">Monitors</h2>
-    <p class="view-lede">Pages this server watches for changes, read from GET /api/monitors. A check reads the page again and records what changed in its cleaned markdown.</p>
+    <p class="view-lede">Pages this server watches for changes. A check reads the page again and records what changed in its cleaned markdown.</p>
     <form id="monitor-create-form">
       <div class="field">
         <label for="monitor-url-input">Web page address to watch</label>
@@ -282,7 +282,7 @@
 
   <section id="panel-schedules" hidden>
     <h2 class="view-title">Schedules</h2>
-    <p class="view-lede">Recurring work on this server, read from GET /api/schedules: crawls that run on a timer, and monitor checks that run on a timer and keep a digest of what changed.</p>
+    <p class="view-lede">Recurring work on this server: crawls that run on a timer, and monitor checks that run on a timer and keep a digest of what changed.</p>
     <form id="schedule-create-form">
       <div class="field">
         <label for="schedule-kind-input">What runs</label>
@@ -319,7 +319,7 @@
 
   <section id="panel-keys" aria-label="Keys" hidden>
     <h2 class="view-title">Keys</h2>
-    <p class="view-lede">The dashboard for this server's API keys. It signs in with the admin token saved in Settings (the token the server was started with, the PAGEGLEAN_ADMIN_TOKEN setting). A new key is shown once, when it is created or rotated; afterwards only its name, scopes and last four characters are visible.</p>
+    <p class="view-lede">The dashboard for this server's API keys. It signs in with the admin token saved in Settings. A new key is shown once, when it is created or rotated; afterwards only its name, scopes and last four characters are visible.</p>
     <div id="keys-gate">
       <p id="keys-gate-note" role="status"></p>
       <div class="panel-actions">
@@ -394,7 +394,7 @@
 
   <section id="panel-settings" aria-label="Settings" hidden>
     <h2 class="view-title">Settings</h2>
-    <p class="view-lede">Settings for this playground in this browser tab. The API key, the admin token and the model choice are kept in the tab's session storage and are gone when the tab closes. Provider keys never enter the browser: the language model, embeddings and transcription providers are configured on the server by its operator, and this page only reads their names from GET /api/config/summary.</p>
+    <p class="view-lede">Everything on this page is kept in this tab's session storage and is gone when the tab closes.</p>
     <h3>Appearance</h3>
     <div class="field">
       <label for="settings-theme">Theme</label>
@@ -403,7 +403,7 @@
         <option value="dark">Dark</option>
         <option value="system">System</option>
       </select>
-      <p class="hint">Light or dark, or System to follow this device. The choice is remembered in this browser, and this is the only place the theme is set: the work screens carry no theme control.</p>
+      <p class="hint">The choice is remembered in this browser, and this is the only place the theme is set: the work screens carry no theme control.</p>
     </div>
     <h3>Access</h3>
     <div class="field">
@@ -414,12 +414,11 @@
     <div class="field">
       <label for="settings-admin-token">Admin token</label>
       <input type="password" id="settings-admin-token" name="settingsAdminToken" autocomplete="off">
-      <p class="hint">The token the server was started with (PAGEGLEAN_ADMIN_TOKEN). The Keys section uses it to sign the dashboard in. Kept in this tab's session storage only, and sent only to this server's sign-in endpoint.</p>
+      <p class="hint">The token the server was started with (PAGEGLEAN_ADMIN_TOKEN). The Keys section uses it to sign the dashboard in. It is sent only to this server's sign-in endpoint.</p>
     </div>
     <div class="field">
-      <label for="settings-server">Server address</label>
-      <input type="text" id="settings-server" name="settingsServer" readonly>
-      <p class="hint">The playground talks to the server that served this page. There is no separate address to set.</p>
+      <label>Server address</label>
+      <p id="settings-server"></p>
     </div>
     <h3>Language model</h3>
     <p id="settings-llm-status" role="status">Reading the server's configuration...</p>
@@ -473,10 +472,6 @@
     <p class="hint" id="share-status" role="status">The link stores the active view and its form values in the part of the URL after the hash. When a scrape or extraction result is on screen, the link also carries the reference of the stored snapshot behind that result, and opening the link shows the stored result again. It never stores the API key, the admin token or a generated key.</p>
   </section>
 
-  <hr class="rule">
-  <footer>
-    <p>The same work is available as an API: POST /api/scrape, /api/extract, /api/compare, /api/crawl, /api/map, /api/batch, /api/search and /api/parse, recipes under /api/recipes, page watches under /api/monitors, recurring work under /api/schedules, stored scrapes under GET /api/snapshots, jobs under GET /api/jobs, job results as a stream under GET /api/crawl/{id}/stream and /api/batch/{id}/stream, and API keys under /api/keys. The full API is described at GET /api/openapi.json, and the same tools run over MCP from the pageglean-mcp entry point. PageGlean reads each site's robots.txt, spaces out requests to a host, and refuses private and reserved network addresses. Source and documentation: <a href="https://github.com/Abhisheklang/PageGlean">github.com/Abhisheklang/PageGlean</a>.</p>
-  </footer>
 </main>
 </div>
 </div>

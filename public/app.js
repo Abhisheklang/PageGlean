@@ -41,8 +41,6 @@
         return { note: 'PageGlean refuses private, reserved and otherwise blocked addresses, so a page at such an address cannot be read. Check the address; an operator can allow a range on the server when it is theirs.' };
       case 'ROBOTS_DISALLOWED':
         return { note: 'The site\u2019s robots.txt does not allow PageGlean to read that page, and PageGlean follows it. There is no setting here that overrides a site\u2019s robots.txt.' };
-      case 'FETCH_FAILED':
-        return { note: 'The page could not be fetched. Check the address and that the site is up, then try again.' };
       case 'HTTP_ERROR':
         return { note: 'The site answered with an error status, which the message above names. The page may have moved, or the site may refuse the request.' };
       case 'RENDER_FAILED':
@@ -154,7 +152,7 @@
     }
     refreshPlaygroundTools();
   });
-  document.getElementById('settings-server').value = window.location.origin;
+  document.getElementById('settings-server').textContent = window.location.origin;
 
   const settingsAdminTokenInput = document.getElementById('settings-admin-token');
   settingsAdminTokenInput.value = storedAdminToken();
@@ -267,7 +265,7 @@
     modelSelect.replaceChildren();
     if (!llm.configured) {
       status.textContent =
-        'No language model provider is configured on this server. The AI-backed actions (plain-word fields, schema inference, ask-a-crawl) use their deterministic routes, which need no provider. A provider is set by the operator on the server, not from this page.';
+        'No language model provider is configured on this server. The AI-backed actions (plain-word fields, schema inference, ask-a-crawl) use their deterministic routes, which need no provider.';
       const option = el('option', 'None configured');
       option.value = '';
       providerSelect.append(option);
@@ -2353,7 +2351,7 @@
       }
       renderJobs(data.jobs || []);
       setNavBadge('jobs', data.count || 0);
-      status.textContent = data.count + (data.count === 1 ? ' job.' : ' jobs.');
+      status.textContent = data.count === 0 ? '' : data.count + (data.count === 1 ? ' job.' : ' jobs.');
       if (jobsTimer) {
         clearTimeout(jobsTimer);
         jobsTimer = null;
@@ -2452,10 +2450,11 @@
         ]);
         output.append(dataTable(['Address', 'Fetched', 'Engine', 'Quality', 'Actions'], rows));
       }
-      status.textContent =
-        data.count + (data.count === 1 ? ' snapshot' : ' snapshots') +
-        ', ' + Math.round((data.bytesUsed || 0) / 1024) + ' KB of ' +
-        Math.round((data.bytesCap || 0) / 1024 / 1024) + ' MB kept.';
+      status.textContent = data.count === 0
+        ? ''
+        : data.count + (data.count === 1 ? ' snapshot' : ' snapshots') +
+          ', ' + Math.round((data.bytesUsed || 0) / 1024) + ' KB of ' +
+          Math.round((data.bytesCap || 0) / 1024 / 1024) + ' MB kept.';
     } catch (error) {
       showError(output, 'NETWORK', 'The request did not reach the server. Check that PageGlean is running and try again.');
       status.textContent = '';
@@ -2521,7 +2520,7 @@
       setNavBadge('monitors', monitors.length);
       output.replaceChildren();
       if (monitors.length === 0) {
-        emptyState(output, 'No monitors yet. Add the first one with the form above: give the address of a page and how often to check it.', 'Add the first monitor above', () => document.getElementById('monitor-url-input').focus());
+        emptyState(output, 'No monitors yet. Add the first one with the form above.', 'Add the first monitor above', () => document.getElementById('monitor-url-input').focus());
       } else {
         const rows = monitors.map((monitor) => [
           monitor.url,
@@ -2536,7 +2535,7 @@
         ]);
         output.append(dataTable(['Address', 'Checks', 'Times checked', 'Last checked', 'Actions'], rows));
       }
-      status.textContent = monitors.length + (monitors.length === 1 ? ' monitor.' : ' monitors.');
+      status.textContent = monitors.length === 0 ? '' : monitors.length + (monitors.length === 1 ? ' monitor.' : ' monitors.');
     } catch (error) {
       showError(output, 'NETWORK', 'The request did not reach the server. Check that PageGlean is running and try again.');
       status.textContent = '';
@@ -2646,7 +2645,7 @@
       const schedules = data.schedules || [];
       output.replaceChildren();
       if (schedules.length === 0) {
-        emptyState(output, 'No schedules yet. Add the first one with the form above: a crawl of one site, or checks of one monitor, on a timer.', 'Add the first schedule above', () => document.getElementById('schedule-url-input').focus());
+        emptyState(output, 'No schedules yet. Add the first one with the form above.', 'Add the first schedule above', () => document.getElementById('schedule-url-input').focus());
       } else {
         const rows = schedules.map((schedule) => [
           schedule.kind,
@@ -2662,7 +2661,7 @@
         ]);
         output.append(dataTable(['Kind', 'Address', 'Runs every', 'Runs', 'Last run', 'Last digest', 'Actions'], rows));
       }
-      status.textContent = schedules.length + (schedules.length === 1 ? ' schedule.' : ' schedules.');
+      status.textContent = schedules.length === 0 ? '' : schedules.length + (schedules.length === 1 ? ' schedule.' : ' schedules.');
       void fillScheduleMonitors();
     } catch (error) {
       showError(output, 'NETWORK', 'The request did not reach the server. Check that PageGlean is running and try again.');
@@ -2876,7 +2875,7 @@
     document.getElementById('keys-signin').hidden = signedIn || !hasToken;
     document.getElementById('keys-open-settings').hidden = signedIn || hasToken;
     document.getElementById('keys-gate-note').textContent = signedIn
-      ? 'Signed in to the key dashboard.'
+      ? ''
       : hasToken
         ? 'An admin token is saved in Settings. Sign in with it to manage keys.'
         : 'No admin token is saved. Set the admin token in Settings to use the key dashboard.';
@@ -2943,7 +2942,7 @@
   const tourSteps = [
     {
       title: 'Welcome to PageGlean',
-      text: 'PageGlean reads web pages and returns their main content as clean markdown, with a receipt showing how much text was kept and how many tokens the markdown uses compared with the raw page. This tour names the main things it can do and where the settings live. It takes four short steps, and the Skip button ends it at any point.',
+      text: 'PageGlean reads web pages and returns their main content as clean markdown, with a receipt showing how much text was kept and how many tokens the markdown uses compared with the raw page. This tour names the main things it can do and where the settings live.',
     },
     {
       title: 'The core work',
@@ -2955,7 +2954,7 @@
     },
     {
       title: 'Settings',
-      text: 'The Settings section holds the API key for servers that require one, and the language model choice for the actions that can use a model. Providers themselves are configured on the server by its operator; Settings shows what this server has. That is the tour. The button below closes it, and Settings can show it again.',
+      text: 'The Settings section holds the API key for servers that require one, and the language model choice for the actions that can use a model. Providers themselves are configured on the server by its operator; Settings shows what this server has. Settings can show this tour again.',
     },
   ];
   let tourIndex = 0;

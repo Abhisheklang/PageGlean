@@ -89,6 +89,11 @@ def main():
             page.fill("#settings-admin-token", "capture-admin")
             page.keyboard.press("Tab")
             page.wait_for_timeout(400)
+            # Back to the very top before the full-page capture: the
+            # fill above scrolls the token field into view, and a
+            # capture taken from there crops the Settings heading.
+            page.evaluate("window.scrollTo(0, 0)")
+            page.wait_for_timeout(200)
             page.screenshot(path=str(OUT / "settings.png"), full_page=True)
             print("wrote settings.png")
 
