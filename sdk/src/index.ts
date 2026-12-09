@@ -452,8 +452,6 @@ export interface SaveRecipeInput {
 
 // --- Monitors and schedules ---------------------------------------------------
 
-export interface WebhookDeliveryRecord extends WebhookDelivery {}
-
 export interface Monitor {
   id: string;
   url: string;
