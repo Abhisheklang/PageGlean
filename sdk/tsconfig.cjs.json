@@ -1,0 +1,1 @@
+{"compilerOptions":{"module":"CommonJS","outDir":"dist/cjs","rootDir":"src"},"extends":"./tsconfig.json"}
