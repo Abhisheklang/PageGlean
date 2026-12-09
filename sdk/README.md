@@ -4,8 +4,6 @@ TypeScript client for a PageGlean server. It wraps the whole PageGlean API: one 
 
 The package has no runtime dependencies. It uses the platform fetch and runs on Node 20 or later, in both ES module and CommonJS projects.
 
-Name check, 9 December 2026: the name `pageglean` was unregistered on npm (the registry answered 404), and so was `pageglean-sdk`. This package takes the plain name.
-
 ## Install
 
 ```sh
@@ -85,7 +83,7 @@ Keys (admin token): `createKey`, `listKeys`, `keyUsage`, `revokeKey`, `rotateKey
 
 Admin session: `createAdminSession`, `getAdminSession`, `deleteAdminSession`.
 
-Every operation in the API has a method above: 52 operations, 52 methods, plus the two polling helpers `waitForCrawl` and `waitForBatch`. A test in this package compares the mapping against the OpenAPI document a running server serves, so a new operation without a matching method fails the suite.
+Every operation in the API has a method above: 52 operations, 52 methods, plus the two polling helpers `waitForCrawl` and `waitForBatch`.
 
 ## Development
 
@@ -94,5 +92,3 @@ npm install
 npm run build   # writes dist/esm and dist/cjs, each with type declarations
 npm test        # starts a real PageGlean server from this repository and calls it over HTTP
 ```
-
-The tests live in the PageGlean repository and use its fixture pages; nothing in the suite mocks the server.
