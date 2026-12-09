@@ -19,6 +19,12 @@ export interface PageGleanOptions {
   adminToken?: string;
   // The fetch implementation to use. Default: the global fetch.
   fetchFn?: typeof fetch;
+  // How long a single request may take before it is given up on, in
+  // milliseconds. Default: no limit, matching fetch itself. When a
+  // request passes the limit it fails with a PageGleanError whose
+  // code is TIMEOUT. For streamed responses the limit covers the
+  // wait for the response to start, not the stream itself.
+  timeoutMs?: number;
   // How long waitForCrawl and waitForBatch wait between status reads.
   pollDelayMs?: number;
   // How long the wait helpers keep polling before giving up.
@@ -59,6 +65,16 @@ export interface ProviderUsage {
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
+}
+
+export interface PickPreviewResult {
+  finalUrl: string;
+  title: string;
+  engine: string;
+  snapshotId: string | null;
+  // The page with scripts, handlers and subresource loads removed,
+  // safe to display for picking elements out of it.
+  html: string;
 }
 
 export interface WebhookConfig {
@@ -591,6 +607,7 @@ export class PageGlean {
   private readonly apiKey?: string;
   private readonly adminToken?: string;
   private readonly fetchFn: typeof fetch;
+  private readonly timeoutMs?: number;
   private readonly pollDelayMs: number;
   private readonly pollTimeoutMs: number;
 
@@ -599,6 +616,7 @@ export class PageGlean {
     this.apiKey = options.apiKey;
     this.adminToken = options.adminToken;
     this.fetchFn = options.fetchFn ?? fetch;
+    this.timeoutMs = options.timeoutMs;
     this.pollDelayMs = options.pollDelayMs ?? 1000;
     this.pollTimeoutMs = options.pollTimeoutMs ?? 600_000;
   }
@@ -637,39 +655,52 @@ export class PageGlean {
     );
   }
 
-  private async request<T>(path: string, init: RequestInit2 = {}): Promise<T> {
-    let response: Response;
+  // One fetch with the client's timeout applied. The timer is
+  // cleared as soon as the response starts arriving, so a streamed
+  // body is never cut off by it. A failure to connect and a timeout
+  // are reported as different error codes.
+  private async send(url: string, init: Record<string, unknown>): Promise<Response> {
+    const controller = this.timeoutMs !== undefined ? new AbortController() : undefined;
+    const timer =
+      controller && this.timeoutMs !== undefined
+        ? setTimeout(() => controller.abort(), this.timeoutMs)
+        : undefined;
     try {
-      response = await this.fetchFn(`${this.baseUrl}${path}`, {
-        method: init.method ?? 'GET',
-        headers: this.headers(init),
-        ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
-        ...(init.rawBody !== undefined
-          ? { body: init.rawBody as unknown as string }
-          : {}),
+      return await this.fetchFn(url, {
+        ...init,
+        ...(controller ? { signal: controller.signal } : {}),
       } as Parameters<typeof fetch>[1]);
     } catch {
+      if (controller?.signal.aborted) {
+        throw new PageGleanError(
+          `The PageGlean server at ${this.baseUrl} did not answer within ${this.timeoutMs} ms.`,
+          'TIMEOUT',
+          0,
+        );
+      }
       throw new PageGleanError(
         `The PageGlean server at ${this.baseUrl} could not be reached. Check the address and that the server is running.`,
         'NETWORK',
         0,
       );
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
     }
+  }
+
+  private async request<T>(path: string, init: RequestInit2 = {}): Promise<T> {
+    const response = await this.send(`${this.baseUrl}${path}`, {
+      method: init.method ?? 'GET',
+      headers: this.headers(init),
+      ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+      ...(init.rawBody !== undefined ? { body: init.rawBody as unknown as string } : {}),
+    });
     if (!response.ok) throw await this.errorFrom(response);
     return (await response.json()) as T;
   }
 
   private async requestText(path: string): Promise<string> {
-    let response: Response;
-    try {
-      response = await this.fetchFn(`${this.baseUrl}${path}`, { headers: this.headers({}) });
-    } catch {
-      throw new PageGleanError(
-        `The PageGlean server at ${this.baseUrl} could not be reached. Check the address and that the server is running.`,
-        'NETWORK',
-        0,
-      );
-    }
+    const response = await this.send(`${this.baseUrl}${path}`, { headers: this.headers({}) });
     if (!response.ok) throw await this.errorFrom(response);
     return response.text();
   }
@@ -713,6 +744,13 @@ export class PageGlean {
 
   extract(input: ExtractInput): Promise<ExtractResult> {
     return this.request('/api/extract', { method: 'POST', body: input });
+  }
+
+  // Fetches a page and returns an inert rendering of it, with
+  // scripts, handlers and subresource loads removed: the view the
+  // playground's page-pick mode shows.
+  pickPreview(url: string): Promise<PickPreviewResult> {
+    return this.request('/api/pick/preview', { method: 'POST', body: { url } });
   }
 
   compare(urls: string[], schema: ExtractionSchema, options: ExtractOptions = {}): Promise<CompareResult> {
@@ -836,19 +874,10 @@ export class PageGlean {
     kind: 'crawl' | 'batch',
     id: string,
   ): AsyncGenerator<JobStreamEvent> {
-    let response: Response;
-    try {
-      response = await this.fetchFn(
-        `${this.baseUrl}/api/${kind}/${encodeURIComponent(id)}/stream`,
-        { headers: this.headers({}) },
-      );
-    } catch {
-      throw new PageGleanError(
-        `The PageGlean server at ${this.baseUrl} could not be reached. Check the address and that the server is running.`,
-        'NETWORK',
-        0,
-      );
-    }
+    const response = await this.send(
+      `${this.baseUrl}/api/${kind}/${encodeURIComponent(id)}/stream`,
+      { headers: this.headers({}) },
+    );
     if (!response.ok) throw await this.errorFrom(response);
     if (!response.body) return;
     const reader = response.body.getReader();
