@@ -1,0 +1,1 @@
+{"compilerOptions":{"module":"NodeNext","moduleResolution":"NodeNext","outDir":"dist/esm","rootDir":"src"},"extends":"./tsconfig.json"}
