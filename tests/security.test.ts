@@ -170,6 +170,17 @@ describe('methods and body handling', () => {
     expect(response.headers.get('x-request-id')).toBe(json.error.requestId);
   });
 
+  it('answers 400, not 500, for a malformed percent escape in a path parameter', async () => {
+    for (const path of ['/api/snapshots/%ZZ', '/api/crawl/%', '/api/monitors/%e0%a4%a', '/api/keys/%ZZ/usage']) {
+      const response = await fetch(`${strictApp.baseUrl}${path}`);
+      expect(response.status).toBe(400);
+      const text = await response.text();
+      expect(text).not.toContain('Failed to decode');
+      const json = JSON.parse(text) as { error: { code: string } };
+      expect(json.error.code).toBe('INVALID_REQUEST');
+    }
+  });
+
   it('keeps blocked errors generic: no resolved address, no internal detail', async () => {
     const response = await post(strictApp.baseUrl, { url: 'http://localhost/' });
     expect(response.status).toBe(400);
