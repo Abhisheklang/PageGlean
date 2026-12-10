@@ -6,6 +6,7 @@ import { ExtractService } from '../extract/service.js';
 import { RecipeStore, hostOfUrl, normaliseHost } from '../extract/recipes.js';
 import { parseExtractionSchema, type ExtractionSchema } from '../extract/schema.js';
 import { ScrapeError } from '../guard/errors.js';
+import { callerOf, visibleToCaller } from '../keys/auth.js';
 import { MODEL_NOT_CONFIGURED_MESSAGE, llmConfigured } from '../llm/client.js';
 import { buildSchemaFromDescriptions } from '../llm/schemas.js';
 import { browserActionsSchema } from '../render/actions.js';
@@ -227,7 +228,17 @@ export function registerExtractRoutes(app: Express, deps: ExtractRoutesDeps): vo
         } else {
           schema = parseExtractionSchema(parsed.data.schema);
         }
-        const options = { verifyVisually, format, includeEmbeddings, ...schemaOptions };
+        if (!url && snapshotId && snapshots) {
+          const stored = await snapshots.get(snapshotId);
+          if (!stored || !visibleToCaller(callerOf(response), stored.meta.ownerKeyId)) {
+            throw new ScrapeError(
+              'SNAPSHOT_NOT_FOUND',
+              'No snapshot with that ID is stored. List the stored snapshots with GET /api/snapshots.',
+              404,
+            );
+          }
+        }
+        const options = { verifyVisually, format, includeEmbeddings, ...schemaOptions, ownerKeyId: callerOf(response).keyId };
         const result = url
           ? await extractService.extractFromUrl(url, schema, options)
           : await extractService.extractFromSnapshot(snapshotId as string, schema, options);
@@ -258,6 +269,7 @@ export function registerExtractRoutes(app: Express, deps: ExtractRoutesDeps): vo
         const result = await extractService.compare(parsed.data.urls, schema, {
           verifyVisually: parsed.data.verifyVisually,
           format: parsed.data.format,
+          ownerKeyId: callerOf(response).keyId,
         });
         response.json(result);
       });
@@ -277,6 +289,16 @@ export function registerExtractRoutes(app: Express, deps: ExtractRoutesDeps): vo
           throw new ScrapeError('INVALID_REQUEST', describeIssues(parsed.error));
         }
         const schema = parseExtractionSchema(parsed.data.schema);
+        if (snapshots) {
+          const stored = await snapshots.get(String(request.params.id ?? ''));
+          if (!stored || !visibleToCaller(callerOf(response), stored.meta.ownerKeyId)) {
+            throw new ScrapeError(
+              'SNAPSHOT_NOT_FOUND',
+              'No snapshot with that ID is stored. List the stored snapshots with GET /api/snapshots.',
+              404,
+            );
+          }
+        }
         const result = await extractService.extractFromSnapshot(
           String(request.params.id ?? ''),
           schema,
@@ -310,7 +332,7 @@ export function registerExtractRoutes(app: Express, deps: ExtractRoutesDeps): vo
           );
         }
         const stored = await snapshots.get(derive.snapshotId);
-        if (!stored) {
+        if (!stored || !visibleToCaller(callerOf(response), stored.meta.ownerKeyId)) {
           throw new ScrapeError(
             'SNAPSHOT_NOT_FOUND',
             'No snapshot with that ID is stored. List the stored snapshots with GET /api/snapshots.',

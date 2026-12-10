@@ -28,6 +28,9 @@ import { leafPaths, specAtPath, type ExtractionSchema } from './schema.js';
 // against the rendered page.
 
 export interface ExtractOptions {
+  // The API key this extraction is running for, recorded on any
+  // snapshot the extraction's scrape stores.
+  ownerKeyId?: string | null;
   verifyVisually?: boolean;
   format?: 'citations';
   // Also embed the source page's markdown with the configured
@@ -266,10 +269,10 @@ export class ExtractService {
     const savedRecipe = host ? await this.recipes.get(host) : null;
     const recipeActions =
       savedRecipe?.actions && savedRecipe.actions.length > 0 ? savedRecipe.actions : undefined;
-    const internal = await this.scrapeService.scrapeInternal(
-      url,
-      recipeActions ? { actions: recipeActions } : {},
-    );
+    const internal = await this.scrapeService.scrapeInternal(url, {
+      ...(recipeActions ? { actions: recipeActions } : {}),
+      ownerKeyId: options.ownerKeyId ?? null,
+    });
     const outcome = extractFromHtml(internal.html, schema);
     const { recipeUsed, recipeHealed } = await this.applyRecipe(
       internal.html,

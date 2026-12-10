@@ -40,6 +40,22 @@ export function callerOf(response: Response): Caller {
   return locals.caller ?? ANONYMOUS_CALLER;
 }
 
+// Who may see an owned object (a job, a snapshot, a monitor, a
+// schedule): the operator's admin session sees everything, and so
+// does an anonymous caller on an open server, because there is only
+// one operator in this build. An object created without a key (open
+// mode, the dashboard, a schedule's own run) carries a null owner and
+// is visible to every caller for the same reason. The one separation
+// keys add is between key holders: a caller presenting key A must
+// not read, list or delete what key B created, so routes answer 404
+// for another key's objects, exactly as if they did not exist.
+export function visibleToCaller(caller: Caller, ownerKeyId: string | null | undefined): boolean {
+  if (caller.viaAdmin) return true;
+  if (caller.keyId === null) return true;
+  if (ownerKeyId === null || ownerKeyId === undefined) return true;
+  return ownerKeyId === caller.keyId;
+}
+
 function setCaller(response: Response, caller: Caller): void {
   (response.locals as { caller?: Caller }).caller = caller;
 }

@@ -188,7 +188,8 @@ describe('POST /api/export/quarry', () => {
     expect(first.status).toBe(200);
     expect(first.json.written).toBe(true);
     expect(first.json.appended).toBe(2);
-    expect(first.json.path).toBe(pagesFile);
+    // The server's own file path is not served back to callers.
+    expect(first.json.path).toBeUndefined();
     const second = await postJson(fileApp.baseUrl, '/api/export/quarry', {
       snapshotIds: [articleId],
     });

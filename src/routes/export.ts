@@ -9,6 +9,7 @@ import {
   type QuarryRecord,
 } from '../integrations/quarry.js';
 import type { JobStore } from '../jobs/store.js';
+import { callerOf, visibleToCaller } from '../keys/auth.js';
 import { logEvent } from '../security/log.js';
 import type { SnapshotStore } from '../snapshots/store.js';
 import {
@@ -64,9 +65,10 @@ export function registerExportRoutes(app: Express, deps: ExportRouteDeps): void 
         }
 
         const records: QuarryRecord[] = [];
+        const caller = callerOf(response);
         if (parsed.data.jobId) {
           const job = deps.jobStore.get(parsed.data.jobId);
-          if (!job) {
+          if (!job || !visibleToCaller(caller, job.ownerKeyId)) {
             throw new ScrapeError(
               'JOB_NOT_FOUND',
               'No job with that ID is stored. Jobs are kept in memory for a limited time after they finish.',
@@ -95,7 +97,7 @@ export function registerExportRoutes(app: Express, deps: ExportRouteDeps): void 
           }
           for (const id of parsed.data.snapshotIds) {
             const stored = await deps.snapshots.get(id);
-            if (!stored) {
+            if (!stored || !visibleToCaller(caller, stored.meta.ownerKeyId)) {
               throw new ScrapeError(
                 'SNAPSHOT_NOT_FOUND',
                 `No snapshot with the ID ${id} is stored. List the stored snapshots with GET /api/snapshots.`,
@@ -132,7 +134,7 @@ export function registerExportRoutes(app: Express, deps: ExportRouteDeps): void 
           } catch {
             throw new ScrapeError(
               'EXPORT_WRITE_FAILED',
-              `The records could not be appended to the Quarry pages file at ${deps.config.quarryPagesPath}. Check that the path names a writable file or its directory, or unset PAGEGLEAN_QUARRY_PAGES_PATH and file the returned records by hand.`,
+              'The records could not be appended to the Quarry pages file named by PAGEGLEAN_QUARRY_PAGES_PATH. Check that it names a writable file or its directory, or unset it and file the returned records by hand.',
               500,
             );
           }
@@ -149,7 +151,6 @@ export function registerExportRoutes(app: Express, deps: ExportRouteDeps): void 
           records: deduped,
           jsonl: toJsonl(deduped),
           written,
-          path: deps.config.quarryPagesPath,
           appended,
           skippedDuplicates,
         });

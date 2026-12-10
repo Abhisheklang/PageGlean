@@ -5,7 +5,7 @@ import { runCrawl, type CrawlOptions } from '../crawl/crawler.js';
 import { ScrapeError } from '../guard/errors.js';
 import { JobRunner, JobStore, summarizeJob, type JobKind } from '../jobs/store.js';
 import { runBatch } from '../jobs/work.js';
-import { callerOf } from '../keys/auth.js';
+import { callerOf, visibleToCaller } from '../keys/auth.js';
 import type { ScrapeService } from '../scrape/service.js';
 import { logEvent } from '../security/log.js';
 import type { WebhookConfig, WebhookService } from '../webhooks/deliver.js';
@@ -137,7 +137,11 @@ export function registerJobRoutes(app: Express, deps: JobRoutesDeps): void {
   // playground's Jobs view reads. Summaries only; a job's pages are
   // read through its own results endpoint.
   app.get('/api/jobs', (_request: Request, response: Response) => {
-    const jobs = store.list().map(summarizeJob);
+    const caller = callerOf(response);
+    const jobs = store
+      .list()
+      .filter((job) => visibleToCaller(caller, job.ownerKeyId))
+      .map(summarizeJob);
     response.json({ jobs, count: jobs.length });
   });
   app.all('/api/jobs', (request: Request, response: Response) =>
@@ -229,7 +233,7 @@ export function registerJobRoutes(app: Express, deps: JobRoutesDeps): void {
   for (const kind of ['crawl', 'batch'] as const) {
     app.get(`/api/${kind}/:id`, (request: Request, response: Response) => {
       const job = store.get(String(request.params.id ?? ''), kind);
-      if (!job) {
+      if (!job || !visibleToCaller(callerOf(response), job.ownerKeyId)) {
         jobNotFound(response, kind);
         return;
       }
@@ -237,7 +241,7 @@ export function registerJobRoutes(app: Express, deps: JobRoutesDeps): void {
     });
     app.get(`/api/${kind}/:id/results`, (request: Request, response: Response) => {
       const job = store.get(String(request.params.id ?? ''), kind);
-      if (!job) {
+      if (!job || !visibleToCaller(callerOf(response), job.ownerKeyId)) {
         jobNotFound(response, kind);
         return;
       }
@@ -261,7 +265,7 @@ export function registerJobRoutes(app: Express, deps: JobRoutesDeps): void {
     // polling stops with it.
     app.get(`/api/${kind}/:id/stream`, (request: Request, response: Response) => {
       const job = store.get(String(request.params.id ?? ''), kind);
-      if (!job) {
+      if (!job || !visibleToCaller(callerOf(response), job.ownerKeyId)) {
         jobNotFound(response, kind);
         return;
       }
@@ -298,7 +302,7 @@ export function registerJobRoutes(app: Express, deps: JobRoutesDeps): void {
     });
     app.delete(`/api/${kind}/:id`, (request: Request, response: Response) => {
       const job = store.get(String(request.params.id ?? ''), kind);
-      if (!job) {
+      if (!job || !visibleToCaller(callerOf(response), job.ownerKeyId)) {
         jobNotFound(response, kind);
         return;
       }

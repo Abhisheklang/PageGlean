@@ -70,6 +70,11 @@ export interface ScrapeOptions {
   // with a flag saying so when it was cut. The playground asks for
   // this to show the raw page beside the cleaned markdown.
   includeHtml?: boolean;
+  // The API key this scrape is running for, when one is. It is
+  // recorded on the stored snapshot so the archive can keep one key
+  // holder's scrapes from another; it changes nothing about the
+  // scrape itself.
+  ownerKeyId?: string | null;
 }
 
 export interface ScrapeResult {
@@ -305,6 +310,7 @@ export class ScrapeService {
           qualityScore: quality.score,
           html: '',
           markdown,
+          ownerKeyId: options.ownerKeyId ?? null,
         });
         if (saved) snapshotId = saved.id;
       } catch {
@@ -586,6 +592,7 @@ export class ScrapeService {
           qualityScore: quality.score,
           html: rawHtml,
           markdown: pageMarkdown,
+          ownerKeyId: options.ownerKeyId ?? null,
         });
         if (saved) {
           snapshotId = saved.id;

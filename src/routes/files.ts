@@ -1,5 +1,6 @@
 import express, { type Express, type Request, type Response } from 'express';
 import { ScrapeError } from '../guard/errors.js';
+import { callerOf, visibleToCaller } from '../keys/auth.js';
 import { parseFile } from '../parse/parseFile.js';
 import type { SnapshotStore } from '../snapshots/store.js';
 import type { ConcurrencyGate } from '../security/inbound.js';
@@ -101,13 +102,15 @@ export function registerFileRoutes(app: Express, deps: FileRoutesDeps): void {
       }
       const rawLimit = Number(request.query.limit ?? 100);
       const limit = Number.isFinite(rawLimit) ? Math.min(500, Math.max(1, Math.trunc(rawLimit))) : 100;
-      const items = await snapshots.list(limit);
+      const caller = callerOf(response);
+      const items = (await snapshots.list(limit))
+        .filter((meta) => visibleToCaller(caller, meta.ownerKeyId))
+        .map(({ ownerKeyId: _owner, ...meta }) => meta);
       response.json({
         snapshots: items,
         count: items.length,
         bytesUsed: snapshots.bytesUsed,
         bytesCap: snapshots.bytesCap,
-        directory: snapshots.directory,
       });
     } catch (error) {
       next(error);
@@ -126,7 +129,7 @@ export function registerFileRoutes(app: Express, deps: FileRoutesDeps): void {
         return;
       }
       const stored = await snapshots.get(String(request.params.id ?? ''));
-      if (!stored) {
+      if (!stored || !visibleToCaller(callerOf(response), stored.meta.ownerKeyId)) {
         sendError(
           response,
           404,
@@ -135,7 +138,8 @@ export function registerFileRoutes(app: Express, deps: FileRoutesDeps): void {
         );
         return;
       }
-      response.json({ ...stored.meta, markdown: stored.markdown });
+      const { ownerKeyId: _owner, ...meta } = stored.meta;
+      response.json({ ...meta, markdown: stored.markdown });
     } catch (error) {
       next(error);
     }
@@ -156,7 +160,7 @@ export function registerFileRoutes(app: Express, deps: FileRoutesDeps): void {
         return;
       }
       const stored = await snapshots.get(String(request.params.id ?? ''));
-      if (!stored) {
+      if (!stored || !visibleToCaller(callerOf(response), stored.meta.ownerKeyId)) {
         sendError(
           response,
           404,
