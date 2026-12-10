@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -283,14 +284,34 @@ function runHelper(args: string[], env: NodeJS.ProcessEnv): Promise<{ stdout: st
 
 describe('browser helper address policy', () => {
   const home = process.env.HOME ?? '';
-  const pwPython = `${home}/workspace/tools/pwenv/bin/python`;
+  const pwPython =
+    process.env.PAGEGLEAN_RENDERER_PYTHON ??
+    (existsSync(`${home}/workspace/tools/pwenv/bin/python`)
+      ? `${home}/workspace/tools/pwenv/bin/python`
+      : 'python3');
   const helperEnv = (extra: Record<string, string>): NodeJS.ProcessEnv => ({
     ...process.env,
-    PLAYWRIGHT_BROWSERS_PATH: `${home}/workspace/tools/pw-browsers`,
+    ...(existsSync(`${home}/workspace/tools/pw-browsers`)
+      ? { PLAYWRIGHT_BROWSERS_PATH: `${home}/workspace/tools/pw-browsers` }
+      : {}),
     ...extra,
   });
+  let browserReady = false;
+  beforeAll(async () => {
+    try {
+      await new Promise<void>((resolve, reject) =>
+        execFile(pwPython, ['-c', 'import playwright'], { timeout: 15000 }, (e) =>
+          e ? reject(e) : resolve(),
+        ),
+      );
+      browserReady = true;
+    } catch {
+      browserReady = false;
+    }
+  });
 
-  it('blocks a page whose script fetches an unguarded address', async () => {
+  it('blocks a page whose script fetches an unguarded address', async (context) => {
+    if (!browserReady) context.skip();
     canaryHits.length = 0;
     const { stdout } = await runHelper(
       [pwPython, 'tools/render_page.py', `${targetBase}/attacker`, '20000', 'PageGleanTest/1.0'],
@@ -303,7 +324,8 @@ describe('browser helper address policy', () => {
     expect(canaryHits).toEqual([]);
   });
 
-  it('renders the same page when the operator allows private addresses', async () => {
+  it('renders the same page when the operator allows private addresses', async (context) => {
+    if (!browserReady) context.skip();
     const { stdout } = await runHelper(
       [pwPython, 'tools/render_page.py', `${targetBase}/attacker`, '20000', 'PageGleanTest/1.0'],
       helperEnv({ PAGEGLEAN_HELPER_ALLOW_PRIVATE: '1' }),
