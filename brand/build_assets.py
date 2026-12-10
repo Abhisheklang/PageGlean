@@ -24,7 +24,9 @@ Outputs (all in this directory unless noted):
   apple-touch-icon.png, icon-192.png, icon-512.png,
   social-preview.png (1280x640, from social-preview.html),
   and the playground copies in ../public/: favicon.svg,
-  favicon-32x32.png, apple-touch-icon.png, logo.svg.
+  favicon-32x32.png, apple-touch-icon.png, logo.svg and
+  logo-dark.svg. The 16-pixel favicon and the 192 and 512 icons
+  stay in this directory only; the playground does not use them.
 """
 
 import base64
