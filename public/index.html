@@ -287,10 +287,10 @@
     <form id="schedule-create-form">
       <div class="field">
         <label for="schedule-kind-input">What runs</label>
-        <select id="schedule-kind-input" name="scheduleKind">
-          <option value="crawl">A crawl of one site</option>
-          <option value="monitor">Checks of one monitor</option>
-        </select>
+        <div class="pg-dropdown" id="schedule-kind-input" data-name="scheduleKind">
+          <span data-value="crawl">A crawl of one site</span>
+          <span data-value="monitor">Checks of one monitor</span>
+        </div>
       </div>
       <div class="field">
         <label for="schedule-url-input">Site address, for a crawl</label>
@@ -298,7 +298,7 @@
       </div>
       <div class="field">
         <label for="schedule-monitor-input">Monitor, for monitor checks</label>
-        <select id="schedule-monitor-input" name="scheduleMonitor"></select>
+        <div class="pg-dropdown" id="schedule-monitor-input" data-name="scheduleMonitor"></div>
       </div>
       <div class="field field-small">
         <label for="schedule-interval-input">Run every (minutes)</label>
@@ -399,11 +399,11 @@
     <h3>Appearance</h3>
     <div class="field">
       <label for="settings-theme">Theme</label>
-      <select id="settings-theme" name="settingsTheme">
-        <option value="light">Light</option>
-        <option value="dark">Dark</option>
-        <option value="system">System</option>
-      </select>
+      <div class="pg-dropdown" id="settings-theme" data-name="settingsTheme">
+        <span data-value="light">Light</span>
+        <span data-value="dark">Dark</span>
+        <span data-value="system">System</span>
+      </div>
       <p class="hint">The choice is remembered in this browser, and this is the only place the theme is set: the work screens carry no theme control.</p>
     </div>
     <h3>Access</h3>
@@ -425,17 +425,17 @@
     <p id="settings-llm-status" role="status">Reading the server's configuration...</p>
     <div class="field">
       <label for="settings-provider">Provider</label>
-      <select id="settings-provider" name="settingsProvider"></select>
+      <div class="pg-dropdown" id="settings-provider" data-name="settingsProvider"></div>
       <p class="hint">The provider the operator configured on the server. The browser cannot add a provider or hold its key; the operator sets PAGEGLEAN_LLM_PROVIDER=ollama for a local Ollama, or the PAGEGLEAN_LLM_BASE_URL, PAGEGLEAN_LLM_API_KEY and PAGEGLEAN_LLM_MODEL variables, on the server.</p>
     </div>
     <div class="field">
       <label for="settings-model">Model</label>
-      <select id="settings-model" name="settingsModel"></select>
+      <div class="pg-dropdown" id="settings-model" data-name="settingsModel"></div>
       <p class="hint">The models the configured endpoint says it serves. The choice is sent with the playground's AI-backed requests (plain-word fields, schema inference), and the answer records the model that served.</p>
     </div>
     <div class="field" id="settings-submodel-field" hidden>
       <label for="settings-submodel">Sub-model</label>
-      <select id="settings-submodel" name="settingsSubmodel"></select>
+      <div class="pg-dropdown" id="settings-submodel" data-name="settingsSubmodel"></div>
       <p class="hint">Other sizes of the model above that the endpoint serves. Choosing one uses it instead of the model above.</p>
     </div>
     <div class="field">
@@ -456,11 +456,11 @@
     <p>The code below is generated from the active view and the values currently in its form. It uses the PAGEGLEAN_API_KEY environment variable as a placeholder when a key is present in the playground; the key itself is not written into the code or the shareable link.</p>
     <div class="field">
       <label for="snippet-language">Code language</label>
-      <select id="snippet-language" name="snippetLanguage">
-        <option value="curl">curl</option>
-        <option value="javascript">JavaScript</option>
-        <option value="python">Python</option>
-      </select>
+      <div class="pg-dropdown" id="snippet-language" data-name="snippetLanguage">
+        <span data-value="curl">curl</span>
+        <span data-value="javascript">JavaScript</span>
+        <span data-value="python">Python</span>
+      </div>
     </div>
     <div class="field">
       <label for="snippet-output">Request code for the current view</label>

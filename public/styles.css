@@ -406,8 +406,7 @@
   input[type="url"],
   input[type="text"],
   input[type="password"],
-  input[type="number"],
-  select {
+  input[type="number"] {
     width: 100%;
     padding: 10px 16px;
     font: inherit;
@@ -416,6 +415,95 @@
     background: var(--panel);
     border: 1px solid var(--line);
     border-radius: var(--radius-field);
+  }
+
+  /* The one custom dropdown, used for every choice in the
+     playground: a pill trigger shaped like the single-line fields,
+     and a rounded list in the same style as the jump-to list. The
+     chosen row carries the one amber accent as a dot. */
+  .pg-dropdown {
+    position: relative;
+    width: 100%;
+  }
+  .pg-dropdown-trigger {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    padding: 10px 16px;
+    font: inherit;
+    font-size: 0.95rem;
+    font-weight: 400;
+    color: var(--ink);
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-field);
+    text-align: left;
+    cursor: pointer;
+  }
+  .pg-dropdown-trigger:focus {
+    outline: 2px solid var(--focus);
+    outline-offset: 1px;
+  }
+  .pg-dropdown-trigger:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+  .pg-dropdown-value {
+    display: block;
+    min-height: 1.55em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pg-dropdown-chevron {
+    display: inline-flex;
+    flex: 0 0 auto;
+    color: var(--muted);
+    transition: transform 0.15s ease;
+  }
+  .pg-dropdown.is-open .pg-dropdown-chevron { transform: rotate(180deg); }
+  .pg-dropdown-list {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    right: 0;
+    margin: 0;
+    padding: 5px;
+    list-style: none;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    box-shadow: 0 14px 34px rgba(18, 16, 10, 0.14);
+    max-height: 264px;
+    overflow: auto;
+    z-index: 35;
+  }
+  .pg-dropdown.open-up .pg-dropdown-list {
+    top: auto;
+    bottom: calc(100% + 6px);
+  }
+  .pg-dropdown-list li {
+    position: relative;
+    padding: 8px 12px 8px 28px;
+    border-radius: 9px;
+    font-size: 0.95rem;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+  }
+  .pg-dropdown-list li.active { background: var(--nav-active-bg); }
+  .pg-dropdown-list li[aria-selected="true"] { font-weight: 600; }
+  .pg-dropdown-list li[aria-selected="true"]::before {
+    content: "";
+    position: absolute;
+    left: 12px;
+    top: 50%;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+    transform: translateY(-50%);
   }
   textarea {
     width: 100%;
@@ -434,7 +522,7 @@
     accent-color: var(--primary-bg);
     flex: 0 0 auto;
   }
-  input:focus, select:focus, textarea:focus {
+  input:focus, textarea:focus {
     outline: 2px solid var(--focus);
     outline-offset: 1px;
   }

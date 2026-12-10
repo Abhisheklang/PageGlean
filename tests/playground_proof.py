@@ -67,6 +67,12 @@ def wait_visible(page, selector, timeout_s=20):
     fail(f"timed out waiting for {selector} to be visible")
 
 
+def choose_dropdown(page, selector, value):
+    """Pick a value in one of the playground's custom dropdowns."""
+    page.click(selector + " .pg-dropdown-trigger")
+    page.click(f'{selector} .pg-dropdown-list li[data-value="{value}"]')
+
+
 def shot(page, shots, name):
     page.screenshot(path=str(pathlib.Path(shots) / name))
 
@@ -117,8 +123,8 @@ def main():
         wait_text(page, "#server-status", "Server up")
         passed("status-line")
         wait_text(page, "#settings-llm-status", "No language model provider is configured")
-        if not page.locator("#settings-model").is_disabled():
-            fail("model select should be disabled with no provider configured")
+        if not page.locator("#settings-model .pg-dropdown-trigger").is_disabled():
+            fail("model dropdown should be disabled with no provider configured")
         passed("settings-no-provider")
 
         # --- Guided prompt: LLM --------------------------------------
@@ -222,7 +228,7 @@ def main():
         # --- Schedules -------------------------------------------------
         page.click("#section-schedules")
         wait_text(page, "#schedules-output", "No schedules yet")
-        page.select_option("#schedule-kind-input", "crawl")
+        choose_dropdown(page, "#schedule-kind-input", "crawl")
         page.fill("#schedule-url-input", fixture_url + "/")
         page.fill("#schedule-interval-input", "60")
         page.click("#schedule-create-submit")
@@ -293,11 +299,11 @@ def main():
         # --- Theme: set in Settings, and only there ---------------------
         if page.locator("#theme-toggle").count() != 0:
             fail("a theme control still sits in the chrome")
-        if page.locator(".sidebar-footer select").count() != 0:
+        if page.locator(".sidebar-footer .pg-dropdown").count() != 0:
             fail("the sidebar footer carries a control besides the Settings entry")
         passed("theme-only-in-settings")
         page.click("#section-settings")
-        page.select_option("#settings-theme", "dark")
+        choose_dropdown(page, "#settings-theme", "dark")
         page.wait_for_timeout(300)
         if page.locator("html").get_attribute("data-theme") != "dark":
             fail("the Settings theme choice did not set the dark theme")
@@ -316,10 +322,10 @@ def main():
             fail("the dark theme did not persist across a reload")
         passed("dark-mode-persists")
         page.click("#section-settings")
-        if page.input_value("#settings-theme") != "dark":
+        if page.locator("#settings-theme").get_attribute("data-value") != "dark":
             fail("the Settings theme choice does not agree with the applied theme after a reload")
         passed("theme-settings-agree")
-        page.select_option("#settings-theme", "light")
+        choose_dropdown(page, "#settings-theme", "light")
         page.wait_for_timeout(300)
         if page.locator("html").get_attribute("data-theme") != "light":
             fail("the Settings theme choice did not return to light")
@@ -362,10 +368,10 @@ def main():
         page.wait_for_timeout(600)
         shot(page, shots, "layout-m-play-extract.png")
         page.click("#section-settings")
-        page.select_option("#settings-theme", "dark")
+        choose_dropdown(page, "#settings-theme", "dark")
         page.wait_for_timeout(400)
         shot(page, shots, "layout-m-dark.png")
-        page.select_option("#settings-theme", "light")
+        choose_dropdown(page, "#settings-theme", "light")
         page.wait_for_timeout(300)
         passed("layout-captures")
         context.close()
@@ -380,10 +386,10 @@ def main():
         wait_text(page, "#server-status", "Server up")
         page.click("#section-settings")
         wait_text(page, "#settings-llm-status", "custom endpoint")
-        models = page.locator("#settings-model option").all_text_contents()
+        models = page.locator("#settings-model .pg-dropdown-list li").all_text_contents()
         if "proof-chat:7b" not in models:
             fail(f"the models list does not offer the stub models: {models!r}")
-        page.select_option("#settings-submodel", "proof-chat:7b")
+        choose_dropdown(page, "#settings-submodel", "proof-chat:7b")
         shot(page, shots, "settings-llm.png")
         passed("settings-model-choice")
         page.click("#section-play")
