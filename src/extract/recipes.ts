@@ -52,6 +52,7 @@ export function hostOfUrl(rawUrl: string): string | null {
 export class RecipeStore {
   private cache: Recipe[] | null = null;
   private readonly file: string;
+  private writeChain: Promise<void> = Promise.resolve();
 
   constructor(dataDir: string) {
     this.file = path.resolve(dataDir, 'recipes.json');
@@ -59,6 +60,21 @@ export class RecipeStore {
 
   get filePath(): string {
     return this.file;
+  }
+
+  // Serialises mutations. Every save, heal, use and removal reads the
+  // shared cache, changes it and writes the whole file back; run two
+  // of them at once and they interleave, so one write can carry a
+  // stale copy over the other and both can rename the same temporary
+  // file. The chain runs them one at a time, the way the monitor
+  // store already serialises its file.
+  private serialise<T>(body: () => Promise<T>): Promise<T> {
+    let result: T;
+    const run = async (): Promise<void> => {
+      result = await body();
+    };
+    this.writeChain = this.writeChain.then(run, run);
+    return this.writeChain.then(() => result);
   }
 
   private async load(): Promise<Recipe[]> {
@@ -78,7 +94,10 @@ export class RecipeStore {
   private async persist(): Promise<void> {
     const recipes = this.cache ?? [];
     await mkdir(path.dirname(this.file), { recursive: true });
-    const temp = `${this.file}.tmp`;
+    // A temporary name unique to this process and moment: two stores
+    // pointed at the same directory must never rename one shared
+    // temporary file out from under each other.
+    const temp = `${this.file}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     await writeFile(temp, JSON.stringify({ recipes }, null, 2), 'utf8');
     await rename(temp, this.file);
   }
@@ -105,58 +124,66 @@ export class RecipeStore {
     fields: Record<string, string>,
     actions?: BrowserAction[],
   ): Promise<Recipe> {
-    const recipes = await this.load();
-    const now = new Date().toISOString();
-    const existing = recipes.find((recipe) => recipe.host === host);
-    if (existing) {
-      existing.fields = { ...fields };
-      if (actions !== undefined) {
-        if (actions.length > 0) existing.actions = [...actions];
-        else delete existing.actions;
+    return this.serialise(async () => {
+      const recipes = await this.load();
+      const now = new Date().toISOString();
+      const existing = recipes.find((recipe) => recipe.host === host);
+      if (existing) {
+        existing.fields = { ...fields };
+        if (actions !== undefined) {
+          if (actions.length > 0) existing.actions = [...actions];
+          else delete existing.actions;
+        }
+        existing.updatedAt = now;
+        await this.persist();
+        return existing;
       }
-      existing.updatedAt = now;
+      const recipe: Recipe = {
+        host,
+        fields: { ...fields },
+        ...(actions && actions.length > 0 ? { actions: [...actions] } : {}),
+        createdAt: now,
+        updatedAt: now,
+        healedCount: 0,
+        uses: 0,
+      };
+      recipes.push(recipe);
       await this.persist();
-      return existing;
-    }
-    const recipe: Recipe = {
-      host,
-      fields: { ...fields },
-      ...(actions && actions.length > 0 ? { actions: [...actions] } : {}),
-      createdAt: now,
-      updatedAt: now,
-      healedCount: 0,
-      uses: 0,
-    };
-    recipes.push(recipe);
-    await this.persist();
-    return recipe;
+      return recipe;
+    });
   }
 
   async recordUse(host: string): Promise<void> {
-    const recipes = await this.load();
-    const recipe = recipes.find((entry) => entry.host === host);
-    if (!recipe) return;
-    recipe.uses += 1;
-    await this.persist();
+    await this.serialise(async () => {
+      const recipes = await this.load();
+      const recipe = recipes.find((entry) => entry.host === host);
+      if (!recipe) return;
+      recipe.uses += 1;
+      await this.persist();
+    });
   }
 
   // Updates one field's selector after a heal and counts the heal.
   async recordHeal(host: string, field: string, selector: string | null): Promise<void> {
-    const recipes = await this.load();
-    const recipe = recipes.find((entry) => entry.host === host);
-    if (!recipe) return;
-    if (selector) recipe.fields[field] = selector;
-    recipe.healedCount += 1;
-    recipe.updatedAt = new Date().toISOString();
-    await this.persist();
+    await this.serialise(async () => {
+      const recipes = await this.load();
+      const recipe = recipes.find((entry) => entry.host === host);
+      if (!recipe) return;
+      if (selector) recipe.fields[field] = selector;
+      recipe.healedCount += 1;
+      recipe.updatedAt = new Date().toISOString();
+      await this.persist();
+    });
   }
 
   async remove(host: string): Promise<boolean> {
-    const recipes = await this.load();
-    const index = recipes.findIndex((recipe) => recipe.host === host);
-    if (index < 0) return false;
-    recipes.splice(index, 1);
-    await this.persist();
-    return true;
+    return this.serialise(async () => {
+      const recipes = await this.load();
+      const index = recipes.findIndex((recipe) => recipe.host === host);
+      if (index < 0) return false;
+      recipes.splice(index, 1);
+      await this.persist();
+      return true;
+    });
   }
 }
