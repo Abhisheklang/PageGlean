@@ -443,7 +443,7 @@ OPERATIONS.push(
     method: 'post',
     path: '/api/export/quarry',
     summary:
-      'Turn a finished job\u2019s pages or stored snapshots into Quarry page records (url, source, title, headings, text) as JSON Lines.',
+      'Turn a finished job\u2019s pages or stored snapshots into page records (url, source, title, headings, text) as JSON Lines, in the format the Quarry search engine indexes.',
     scope: 'scrape',
     request: jsonBody(
       objectSchema({
@@ -606,7 +606,7 @@ OPERATIONS.push(
   {
     method: 'post',
     path: '/api/keys',
-    summary: 'Create a pg- API key. Admin session or admin token required.',
+    summary: 'Create an API key. Admin session or admin token required.',
     request: jsonBody(
       objectSchema(
         {

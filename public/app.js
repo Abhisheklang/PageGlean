@@ -265,7 +265,7 @@
     modelSelect.replaceChildren();
     if (!llm.configured) {
       status.textContent =
-        'No language model provider is configured on this server. The AI-backed actions (plain-word fields, schema inference, ask-a-crawl) use their deterministic routes, which need no provider.';
+        'No language model provider is configured on this server. The AI-backed actions (plain-word fields, schema inference, answering questions about a crawl) use their deterministic routes, which need no provider.';
       const option = el('option', 'None configured');
       option.value = '';
       providerSelect.append(option);
@@ -1824,8 +1824,17 @@
         const row = document.createElement('tr');
         const method = el('td', rowData.method);
         method.className = 'method';
-        const path = el('td', rowData.path);
+        const path = el('td');
         path.className = 'path';
+        // A break opportunity after each slash, so a long path wraps
+        // at its slashes instead of mid-word.
+        rowData.path.split('/').forEach((segment, index) => {
+          if (index > 0) {
+            path.append('/');
+            path.append(document.createElement('wbr'));
+          }
+          path.append(segment);
+        });
         row.append(method, path, el('td', rowData.summary));
         body.append(row);
       }

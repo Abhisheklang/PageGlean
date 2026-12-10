@@ -219,7 +219,7 @@ export async function runCrawl(
     }
     if (job.pages.length + job.failures.length >= options.maxPages) {
       job.budgetReached = 'maxPages';
-      job.note = `The crawl stopped at the page limit of ${options.maxPages}. Raise maxPages to crawl more of the site.`;
+      job.note = `The crawl stopped at the page limit of ${options.maxPages}. Increase the Maximum pages setting to crawl more of the site.`;
       break;
     }
     const cap = budgetCapReached(job, options.budget, startedAt);
