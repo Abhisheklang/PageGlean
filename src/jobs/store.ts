@@ -67,8 +67,8 @@ export interface Job {
   deliveries: WebhookDelivery[];
   // The API key that created the job, when one did. Jobs created
   // without a key (open mode, or by the operator's session) carry
-  // null. Recorded for the cost receipt's ownership; nothing reads
-  // it back as an authorization check in this single-operator build.
+  // null. The routes read it back with visibleToCaller: a key holder
+  // can read and cancel their own jobs, never another key's.
   ownerKeyId: string | null;
 }
 

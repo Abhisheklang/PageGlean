@@ -1,6 +1,7 @@
 import type { Express, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { ScrapeError } from '../guard/errors.js';
+import { callerOf } from '../keys/auth.js';
 import { buildPickPreview } from '../pick/preview.js';
 import type { ScrapeService } from '../scrape/service.js';
 import type { ConcurrencyGate } from '../security/inbound.js';
@@ -74,7 +75,9 @@ export function registerPickRoutes(app: Express, deps: PickRouteDeps): void {
           logEvent('warn', 'validation_failed', { requestId, path: request.path });
           throw new ScrapeError('INVALID_REQUEST', describeIssues(parsed.error));
         }
-        const internal = await deps.service.scrapeInternal(parsed.data.url);
+        const internal = await deps.service.scrapeInternal(parsed.data.url, {
+          ownerKeyId: callerOf(response).keyId,
+        });
         if (internal.result.engine === 'browser') {
           deps.tiers.browser.record(sourceKey(request));
         }

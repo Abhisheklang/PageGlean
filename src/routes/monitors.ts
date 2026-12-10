@@ -1,8 +1,9 @@
 import type { Express, Request, Response } from 'express';
 import { z } from 'zod';
 import { ScrapeError } from '../guard/errors.js';
+import { callerOf, visibleToCaller } from '../keys/auth.js';
 import type { MonitorService } from '../monitors/service.js';
-import { MonitorStore, type Monitor } from '../monitors/store.js';
+import { MonitorStore, type Monitor, type Schedule } from '../monitors/store.js';
 import { logEvent } from '../security/log.js';
 import type { WebhookService } from '../webhooks/deliver.js';
 import {
@@ -52,11 +53,18 @@ const monitorRequest = z
 // What the API serves for a monitor: everything except the webhook
 // secret, which is write-only like a key.
 export function publicMonitor(monitor: Monitor): Record<string, unknown> {
-  const { webhook, ...rest } = monitor;
+  const { webhook, ownerKeyId: _owner, ...rest } = monitor;
   return {
     ...rest,
     ...(webhook ? { webhook: { url: webhook.url } } : {}),
   };
+}
+
+// What the API serves for a schedule: the record without its owner,
+// the same treatment monitors get.
+export function publicSchedule(schedule: Schedule): Record<string, unknown> {
+  const { ownerKeyId: _owner, ...rest } = schedule;
+  return { ...rest };
 }
 
 const scheduleRequest = z
@@ -122,6 +130,7 @@ export function registerMonitorRoutes(app: Express, deps: MonitorRoutesDeps): vo
         parsed.data.url,
         parsed.data.intervalMs,
         parsed.data.webhook,
+        callerOf(response).keyId,
       );
       logEvent('info', 'monitor_created', { requestId: requestIdOf(response), monitorId: monitor.id });
       response.status(201).json({ monitor: publicMonitor(monitor) });
@@ -132,7 +141,10 @@ export function registerMonitorRoutes(app: Express, deps: MonitorRoutesDeps): vo
 
   app.get('/api/monitors', async (_request: Request, response: Response, next) => {
     try {
-      const monitors = await store.listMonitors();
+      const caller = callerOf(response);
+      const monitors = (await store.listMonitors()).filter((monitor) =>
+        visibleToCaller(caller, monitor.ownerKeyId),
+      );
       response.json({ monitors: monitors.map(publicMonitor), count: monitors.length });
     } catch (error) {
       next(error);
@@ -141,7 +153,7 @@ export function registerMonitorRoutes(app: Express, deps: MonitorRoutesDeps): vo
 
   const loadMonitor = async (request: Request, response: Response) => {
     const monitor = await store.getMonitor(String(request.params.id ?? ''));
-    if (!monitor) {
+    if (!monitor || !visibleToCaller(callerOf(response), monitor.ownerKeyId)) {
       sendError(
         response,
         404,
@@ -223,6 +235,7 @@ export function registerMonitorRoutes(app: Express, deps: MonitorRoutesDeps): vo
           kind,
           url,
           intervalMs,
+          ownerKeyId: callerOf(response).keyId,
           crawl: {
             maxPages: crawl?.maxPages ?? 10,
             maxDepth: crawl?.maxDepth ?? 2,
@@ -233,14 +246,14 @@ export function registerMonitorRoutes(app: Express, deps: MonitorRoutesDeps): vo
           },
         });
         logEvent('info', 'schedule_created', { requestId: requestIdOf(response), scheduleId: schedule.id, kind });
-        response.status(201).json({ schedule });
+        response.status(201).json({ schedule: publicSchedule(schedule) });
         return;
       }
       if (!monitorId) {
         throw new ScrapeError('INVALID_REQUEST', 'A monitor schedule needs a monitorId naming the monitor to check.');
       }
       const monitor = await store.getMonitor(monitorId);
-      if (!monitor) {
+      if (!monitor || !visibleToCaller(callerOf(response), monitor.ownerKeyId)) {
         throw new ScrapeError(
           'MONITOR_NOT_FOUND',
           'No monitor with that ID exists. Create one with POST /api/monitors first.',
@@ -252,9 +265,10 @@ export function registerMonitorRoutes(app: Express, deps: MonitorRoutesDeps): vo
         url: monitor.url,
         monitorId,
         intervalMs,
+        ownerKeyId: callerOf(response).keyId,
       });
       logEvent('info', 'schedule_created', { requestId: requestIdOf(response), scheduleId: schedule.id, kind });
-      response.status(201).json({ schedule });
+      response.status(201).json({ schedule: publicSchedule(schedule) });
     } catch (error) {
       next(error);
     }
@@ -262,8 +276,11 @@ export function registerMonitorRoutes(app: Express, deps: MonitorRoutesDeps): vo
 
   app.get('/api/schedules', async (_request: Request, response: Response, next) => {
     try {
-      const schedules = await store.listSchedules();
-      response.json({ schedules, count: schedules.length });
+      const caller = callerOf(response);
+      const schedules = (await store.listSchedules()).filter((schedule) =>
+        visibleToCaller(caller, schedule.ownerKeyId),
+      );
+      response.json({ schedules: schedules.map(publicSchedule), count: schedules.length });
     } catch (error) {
       next(error);
     }
@@ -271,7 +288,7 @@ export function registerMonitorRoutes(app: Express, deps: MonitorRoutesDeps): vo
 
   const loadSchedule = async (request: Request, response: Response) => {
     const schedule = await store.getSchedule(String(request.params.id ?? ''));
-    if (!schedule) {
+    if (!schedule || !visibleToCaller(callerOf(response), schedule.ownerKeyId)) {
       sendError(
         response,
         404,
@@ -286,7 +303,7 @@ export function registerMonitorRoutes(app: Express, deps: MonitorRoutesDeps): vo
   app.get('/api/schedules/:id', async (request: Request, response: Response, next) => {
     try {
       const schedule = await loadSchedule(request, response);
-      if (schedule) response.json({ schedule });
+      if (schedule) response.json({ schedule: publicSchedule(schedule) });
     } catch (error) {
       next(error);
     }
@@ -299,7 +316,7 @@ export function registerMonitorRoutes(app: Express, deps: MonitorRoutesDeps): vo
       const schedule = await loadSchedule(request, response);
       if (!schedule) return;
       const updated = await monitorService.runSchedule(schedule.id);
-      response.json({ schedule: updated });
+      response.json({ schedule: publicSchedule(updated) });
     } catch (error) {
       next(error);
     }

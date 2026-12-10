@@ -11,7 +11,7 @@ import { ExtractService } from './extract/service.js';
 import { RecipeStore } from './extract/recipes.js';
 import { MonitorService } from './monitors/service.js';
 import { MonitorStore } from './monitors/store.js';
-import { createAuthMiddleware, SessionStore } from './keys/auth.js';
+import { callerOf, createAuthMiddleware, SessionStore } from './keys/auth.js';
 import { ApiKeyStore } from './keys/store.js';
 import { buildOpenApiSpec } from './openapi/spec.js';
 import { registerDiscoveryRoutes } from './routes/discovery.js';
@@ -263,7 +263,7 @@ export function createApp(config: AppConfig): express.Express {
         throw new ScrapeError('INVALID_REQUEST', describeIssues(parsed.error));
       }
       const { url, ...options } = parsed.data;
-      const result = await service.scrape(url, options);
+      const result = await service.scrape(url, { ...options, ownerKeyId: callerOf(response).keyId });
       if (result.engine === 'browser') tiers.browser.record(source);
       response.json(result);
     } catch (error) {
