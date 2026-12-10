@@ -145,6 +145,25 @@ describe('enforcement with keys required', () => {
     expect(denied.json.error.message).toContain('scrape');
   });
 
+  it('denies the job list and the config summary to a key without the scrape scope', async () => {
+    const { secret } = await createKey(app.baseUrl, { name: 'Parse only', scopes: ['parse'] });
+    const jobs = await call(app.baseUrl, 'GET', '/api/jobs', { key: secret });
+    expect(jobs.status).toBe(403);
+    expect(jobs.json.error.code).toBe('FORBIDDEN');
+    const summary = await call(app.baseUrl, 'GET', '/api/config/summary', { key: secret });
+    expect(summary.status).toBe(403);
+    expect(summary.json.error.code).toBe('FORBIDDEN');
+
+    const { secret: scrapeSecret } = await createKey(app.baseUrl, {
+      name: 'Scrape key',
+      scopes: ['scrape'],
+    });
+    const jobsOk = await call(app.baseUrl, 'GET', '/api/jobs', { key: scrapeSecret });
+    expect(jobsOk.status).toBe(200);
+    const summaryOk = await call(app.baseUrl, 'GET', '/api/config/summary', { key: scrapeSecret });
+    expect(summaryOk.status).toBe(200);
+  });
+
   it('rejects a revoked key and accepts the rotated replacement', async () => {
     const { key, secret } = await createKey(app.baseUrl, {
       name: 'Rotate me',

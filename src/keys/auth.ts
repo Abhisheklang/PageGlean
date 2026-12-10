@@ -143,6 +143,8 @@ const ROUTE_SCOPES: Array<{ pattern: RegExp; scope: KeyScope }> = [
   { pattern: /^\/api\/parse$/, scope: 'parse' },
   { pattern: /^\/api\/monitors(\/.*)?$/, scope: 'scrape' },
   { pattern: /^\/api\/schedules(\/.*)?$/, scope: 'scrape' },
+  { pattern: /^\/api\/jobs$/, scope: 'scrape' },
+  { pattern: /^\/api\/config\/summary$/, scope: 'scrape' },
 ];
 
 export function scopeForRoute(path: string): KeyScope | null {
