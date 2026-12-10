@@ -55,6 +55,11 @@ jobs:
         working-directory: sdk
         run: npm ci
 
+      # The SDK tests run against the real server app, so the root
+      # dependencies have to be present too.
+      - name: Install server dependencies for the SDK tests
+        run: npm ci
+
       - name: Build
         working-directory: sdk
         run: npm run build
