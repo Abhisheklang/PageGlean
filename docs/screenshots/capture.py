@@ -59,6 +59,12 @@ def poll_text(page, selector, needle, timeout_s=40):
     raise RuntimeError(f"timed out waiting for {needle!r} in {selector}")
 
 
+def choose_dropdown(page, selector, value):
+    """Pick a value in one of the playground's custom dropdowns."""
+    page.click(selector + " .pg-dropdown-trigger")
+    page.click(f'{selector} .pg-dropdown-list li[data-value="{value}"]')
+
+
 def skip_tour(page):
     if page.locator("#tour").is_visible():
         page.click("#tour-skip")
@@ -148,11 +154,11 @@ def main():
                 page.locator(".schema-field-remove").first.click()
             first = page.locator(".schema-builder-row").nth(0)
             first.locator(".schema-field-name").fill("title")
-            first.locator(".schema-field-type").select_option("string")
+            choose_dropdown(page, ".schema-builder-row >> nth=0 >> .schema-field-type", "string")
             page.click("#schema-add-field")
             second = page.locator(".schema-builder-row").nth(1)
             second.locator(".schema-field-name").fill("price")
-            second.locator(".schema-field-type").select_option("number")
+            choose_dropdown(page, ".schema-builder-row >> nth=1 >> .schema-field-type", "number")
             page.click("#extract-submit")
             poll_text(page, "#extract-output", "129.95")
             page.locator("#extract-form").scroll_into_view_if_needed()
@@ -163,7 +169,7 @@ def main():
             # The dark theme over a finished scrape. The theme is
             # set in Settings, the only place it lives.
             page.click("#section-settings")
-            page.select_option("#settings-theme", "dark")
+            choose_dropdown(page, "#settings-theme", "dark")
             page.wait_for_timeout(300)
             page.click("#section-play")
             page.click("#tab-scrape")

@@ -4,6 +4,317 @@
     return node;
   }
 
+  // --- Custom dropdown ----------------------------------------------------
+  //
+  // Every dropdown in the playground is this one component, built in
+  // the console's own design system: a pill trigger shaped like the
+  // text fields, and a rounded list under it. No native select, and
+  // no operating-system picker, appears anywhere in the interface.
+  // The control keeps the contract the rest of the playground already
+  // uses: reading .value gives the chosen option's value, setting
+  // .value chooses an option (an unknown value clears the choice,
+  // as a native select does), .disabled turns it off, setOptions
+  // replaces the choices, and a choice made by the user fires input
+  // then change on the control. A hidden input carries the name, so
+  // a surrounding form still submits the value.
+  //
+  // Keyboard: Enter, Space or an arrow key opens the list; arrows,
+  // Home and End move; typing jumps to a matching label; Enter or
+  // Space chooses; Escape closes without choosing; Tab closes and
+  // moves on. Clicking outside closes it. Only one list is open at
+  // a time. Focus stays on the trigger, with the active option named
+  // through aria-activedescendant.
+
+  let dropdownSequence = 0;
+  let openDropdown = null;
+
+  document.addEventListener('pointerdown', (event) => {
+    if (openDropdown && !openDropdown.contains(event.target)) {
+      openDropdown.closeDropdown();
+    }
+  });
+
+  function buildDropdown(root, config) {
+    const uid = 'pg-dropdown-' + (++dropdownSequence);
+    let options = [];
+    let value = '';
+    let disabled = false;
+    let isOpen = false;
+    let activeIndex = -1;
+    let typeahead = '';
+    let typeaheadTimer = null;
+
+    root.classList.add('pg-dropdown');
+    root.replaceChildren();
+
+    const trigger = el('button');
+    trigger.type = 'button';
+    trigger.className = 'pg-dropdown-trigger';
+    trigger.setAttribute('aria-haspopup', 'listbox');
+    trigger.setAttribute('aria-expanded', 'false');
+    trigger.setAttribute('aria-controls', uid + '-list');
+    const valueLabel = el('span');
+    valueLabel.className = 'pg-dropdown-value';
+    valueLabel.id = uid + '-value';
+    const chevron = el('span');
+    chevron.className = 'pg-dropdown-chevron';
+    chevron.setAttribute('aria-hidden', 'true');
+    chevron.innerHTML =
+      '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>';
+    trigger.append(valueLabel, chevron);
+
+    const list = el('ul');
+    list.className = 'pg-dropdown-list';
+    list.id = uid + '-list';
+    list.setAttribute('role', 'listbox');
+    list.hidden = true;
+
+    let hiddenInput = null;
+    if (config.name) {
+      hiddenInput = document.createElement('input');
+      hiddenInput.type = 'hidden';
+      hiddenInput.name = config.name;
+    }
+    root.append(trigger, list);
+    if (hiddenInput) root.append(hiddenInput);
+
+    function selectedIndex() {
+      return options.findIndex((option) => option.value === value);
+    }
+
+    function render() {
+      const index = selectedIndex();
+      valueLabel.textContent = index >= 0 ? options[index].label : '';
+      root.dataset.value = value;
+      if (hiddenInput) hiddenInput.value = value;
+      trigger.disabled = disabled;
+      if (hiddenInput) hiddenInput.disabled = disabled;
+      root.classList.toggle('is-disabled', disabled);
+      root.classList.toggle('is-open', isOpen);
+      trigger.setAttribute('aria-expanded', String(isOpen));
+      list.hidden = !isOpen;
+      list.replaceChildren();
+      options.forEach((option, optionIndex) => {
+        const item = el('li', option.label);
+        item.id = uid + '-option-' + optionIndex;
+        item.setAttribute('role', 'option');
+        item.setAttribute('aria-selected', String(optionIndex === index));
+        item.dataset.value = option.value;
+        if (optionIndex === activeIndex) item.classList.add('active');
+        item.addEventListener('pointerdown', (event) => event.preventDefault());
+        item.addEventListener('mouseenter', () => setActive(optionIndex));
+        item.addEventListener('click', () => choose(optionIndex));
+        list.append(item);
+      });
+      if (isOpen && activeIndex >= 0) {
+        trigger.setAttribute('aria-activedescendant', uid + '-option-' + activeIndex);
+      } else {
+        trigger.removeAttribute('aria-activedescendant');
+      }
+    }
+
+    function scrollActiveIntoList() {
+      const item = list.children[activeIndex];
+      if (!item) return;
+      if (item.offsetTop < list.scrollTop) list.scrollTop = item.offsetTop;
+      else if (item.offsetTop + item.offsetHeight > list.scrollTop + list.clientHeight) {
+        list.scrollTop = item.offsetTop + item.offsetHeight - list.clientHeight;
+      }
+    }
+
+    function setActive(index) {
+      if (options.length === 0) return;
+      const next = ((index % options.length) + options.length) % options.length;
+      if (next === activeIndex) return;
+      activeIndex = next;
+      render();
+      scrollActiveIntoList();
+    }
+
+    function open() {
+      if (disabled || isOpen || options.length === 0) return;
+      if (openDropdown && openDropdown !== root) openDropdown.closeDropdown();
+      isOpen = true;
+      openDropdown = root;
+      const index = selectedIndex();
+      activeIndex = index >= 0 ? index : 0;
+      render();
+      // A list that would run past the foot of the window opens
+      // above the trigger instead, when there is room there.
+      const rect = trigger.getBoundingClientRect();
+      const listHeight = Math.min(list.scrollHeight, 264);
+      root.classList.toggle(
+        'open-up',
+        rect.bottom + listHeight + 12 > window.innerHeight && rect.top > listHeight + 12,
+      );
+      scrollActiveIntoList();
+    }
+
+    function close() {
+      if (!isOpen) return;
+      isOpen = false;
+      if (openDropdown === root) openDropdown = null;
+      render();
+    }
+    root.closeDropdown = close;
+
+    function choose(index) {
+      if (disabled || index < 0 || index >= options.length) return;
+      const next = options[index].value;
+      const changed = next !== value;
+      value = next;
+      close();
+      render();
+      trigger.focus();
+      if (changed) {
+        root.dispatchEvent(new Event('input', { bubbles: true }));
+        root.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    }
+
+    trigger.addEventListener('click', () => {
+      if (isOpen) close();
+      else open();
+    });
+
+    trigger.addEventListener('keydown', (event) => {
+      if (disabled) return;
+      const key = event.key;
+      if (!isOpen) {
+        if (key === 'Enter' || key === ' ' || key === 'ArrowDown' || key === 'ArrowUp') {
+          event.preventDefault();
+          open();
+          if (key === 'ArrowUp') setActive(selectedIndex() >= 0 ? selectedIndex() : options.length - 1);
+        }
+        return;
+      }
+      if (key === 'ArrowDown') {
+        event.preventDefault();
+        setActive(activeIndex + 1);
+      } else if (key === 'ArrowUp') {
+        event.preventDefault();
+        setActive(activeIndex - 1);
+      } else if (key === 'Home') {
+        event.preventDefault();
+        setActive(0);
+      } else if (key === 'End') {
+        event.preventDefault();
+        setActive(options.length - 1);
+      } else if (key === 'PageDown') {
+        event.preventDefault();
+        setActive(Math.min(activeIndex + 10, options.length - 1));
+      } else if (key === 'PageUp') {
+        event.preventDefault();
+        setActive(Math.max(activeIndex - 10, 0));
+      } else if (key === 'Enter' || key === ' ') {
+        event.preventDefault();
+        choose(activeIndex);
+      } else if (key === 'Escape') {
+        event.preventDefault();
+        close();
+      } else if (key === 'Tab') {
+        close();
+      } else if (key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        typeahead += key.toLowerCase();
+        window.clearTimeout(typeaheadTimer);
+        typeaheadTimer = window.setTimeout(() => { typeahead = ''; }, 600);
+        const start = typeahead.length === 1 ? activeIndex + 1 : activeIndex;
+        for (let step = 0; step < options.length; step += 1) {
+          const index = (start + step) % options.length;
+          if (options[index].label.toLowerCase().startsWith(typeahead)) {
+            setActive(index);
+            break;
+          }
+        }
+      }
+    });
+    // Space activates a button on key release; the keydown handler
+    // above already handled it, so the release must not click again.
+    trigger.addEventListener('keyup', (event) => {
+      if (event.key === ' ') event.preventDefault();
+    });
+
+    Object.defineProperty(root, 'value', {
+      get() { return value; },
+      set(next) {
+        const text = next === null || next === undefined ? '' : String(next);
+        value = options.some((option) => option.value === text) ? text : '';
+        render();
+      },
+    });
+    Object.defineProperty(root, 'disabled', {
+      get() { return disabled; },
+      set(next) {
+        disabled = Boolean(next);
+        if (disabled) close();
+        render();
+      },
+    });
+    root.setOptions = (nextOptions, preferredValue) => {
+      options = (nextOptions || []).map((option) => ({
+        value: String(option.value),
+        label: String(option.label),
+      }));
+      if (preferredValue !== undefined) {
+        // An unknown preferred value clears the choice, the way
+        // assigning an unknown value to a native select does.
+        value = options.some((option) => option.value === String(preferredValue))
+          ? String(preferredValue)
+          : '';
+      } else if (!options.some((option) => option.value === value)) {
+        value = options.length > 0 ? options[0].value : '';
+      }
+      if (isOpen) activeIndex = Math.max(selectedIndex(), 0);
+      render();
+    };
+
+    root.setOptions(config.options || [], config.value);
+    return root;
+  }
+
+  function createDropdown(config) {
+    const root = el('div');
+    if (config.id) root.id = config.id;
+    if (config.className) root.className = config.className;
+    return buildDropdown(root, config);
+  }
+
+  // The label beside a dropdown names it for assistive technology
+  // and, when clicked, puts focus on the trigger, the way clicking
+  // a label focuses a text field.
+  function wireDropdownLabel(label, root) {
+    if (!label || !root || !root.classList.contains('pg-dropdown')) return;
+    if (root.id && !label.id) label.id = root.id + '-label';
+    const trigger = root.querySelector('.pg-dropdown-trigger');
+    const valueLabel = root.querySelector('.pg-dropdown-value');
+    if (trigger && label.id) {
+      trigger.setAttribute(
+        'aria-labelledby',
+        valueLabel && valueLabel.id ? label.id + ' ' + valueLabel.id : label.id,
+      );
+    }
+    const list = root.querySelector('.pg-dropdown-list');
+    if (list && label.id) list.setAttribute('aria-labelledby', label.id);
+    label.addEventListener('click', (event) => {
+      event.preventDefault();
+      if (trigger && !root.disabled) trigger.focus();
+    });
+  }
+
+  // The dropdowns written into the page itself: each placeholder
+  // carries its choices as spans with data-value, which become the
+  // component's options here, before anything reads their values.
+  for (const root of document.querySelectorAll('.pg-dropdown')) {
+    const options = [...root.querySelectorAll(':scope > span[data-value]')].map((span) => ({
+      value: span.dataset.value,
+      label: span.textContent.trim(),
+    }));
+    buildDropdown(root, { name: root.dataset.name || '', options });
+    if (root.id) {
+      wireDropdownLabel(document.querySelector('label[for="' + root.id + '"]'), root);
+    }
+  }
+
   function receiptRow(label, value) {
     const row = document.createElement('tr');
     const head = el('th', label);
@@ -235,16 +546,13 @@
     const siblings = models.filter(
       (name) => name !== chosen && modelFamily(name) === modelFamily(chosen),
     );
-    submodelSelect.replaceChildren();
-    const none = el('option', 'Use the model above');
-    none.value = '';
-    submodelSelect.append(none);
-    for (const name of siblings) {
-      const option = el('option', name);
-      option.value = name;
-      submodelSelect.append(option);
-    }
-    if (siblings.includes(saved.submodel)) submodelSelect.value = saved.submodel;
+    submodelSelect.setOptions(
+      [
+        { value: '', label: 'Use the model above' },
+        ...siblings.map((name) => ({ value: name, label: name })),
+      ],
+      siblings.includes(saved.submodel) ? saved.submodel : '',
+    );
     submodelField.hidden = siblings.length === 0;
   }
 
@@ -261,15 +569,11 @@
     const saved = savedModelChoice();
     if (typeof saved.custom === 'string') customInput.value = saved.custom;
     const llm = configSummary.llm || { configured: false };
-    providerSelect.replaceChildren();
-    modelSelect.replaceChildren();
     if (!llm.configured) {
       status.textContent =
         'No language model provider is configured on this server. The AI-backed actions (plain-word fields, schema inference, answering questions about a crawl) use their deterministic routes, which need no provider.';
-      const option = el('option', 'None configured');
-      option.value = '';
-      providerSelect.append(option);
-      modelSelect.append(option.cloneNode(true));
+      providerSelect.setOptions([{ value: '', label: 'None configured' }], '');
+      modelSelect.setOptions([{ value: '', label: 'None configured' }], '');
       providerSelect.disabled = true;
       modelSelect.disabled = true;
       document.getElementById('settings-submodel').disabled = true;
@@ -278,15 +582,14 @@
     } else {
       status.textContent =
         'Provider: ' + llm.provider + '. The model the server is configured with is ' + llm.model + '.';
-      const providerOption = el('option', llm.provider);
-      providerOption.value = llm.provider;
-      providerSelect.append(providerOption);
-      for (const name of llm.models || [llm.model]) {
-        const option = el('option', name);
-        option.value = name;
-        modelSelect.append(option);
-      }
-      modelSelect.value = (llm.models || []).includes(saved.model) ? saved.model : llm.model;
+      providerSelect.setOptions(
+        [{ value: llm.provider, label: llm.provider }],
+        llm.provider,
+      );
+      modelSelect.setOptions(
+        (llm.models || [llm.model]).map((name) => ({ value: name, label: name })),
+        (llm.models || []).includes(saved.model) ? saved.model : llm.model,
+      );
       providerSelect.disabled = true;
       modelSelect.disabled = false;
       document.getElementById('settings-submodel').disabled = false;
@@ -937,6 +1240,7 @@
     const label = el('label', labelText);
     label.htmlFor = control.id;
     wrapper.append(label, control);
+    wireDropdownLabel(label, control);
     return wrapper;
   }
 
@@ -945,20 +1249,17 @@
     row.className = 'action-row';
     const idBase = 'action-' + (++actionRowSequence);
 
-    const typeSelect = document.createElement('select');
-    typeSelect.id = idBase + '-type';
-    typeSelect.className = 'action-type';
-    for (const [value, text] of [
-      ['wait', 'Wait'],
-      ['scroll', 'Scroll'],
-      ['click', 'Click an element'],
-      ['type', 'Type into a field'],
-    ]) {
-      const option = el('option', text);
-      option.value = value;
-      typeSelect.append(option);
-    }
-    if (action && action.type) typeSelect.value = action.type;
+    const typeSelect = createDropdown({
+      id: idBase + '-type',
+      className: 'action-type',
+      options: [
+        { value: 'wait', label: 'Wait' },
+        { value: 'scroll', label: 'Scroll' },
+        { value: 'click', label: 'Click an element' },
+        { value: 'type', label: 'Type into a field' },
+      ],
+      value: action && action.type ? action.type : undefined,
+    });
 
     const selectorInput = document.createElement('input');
     selectorInput.type = 'text';
@@ -1413,6 +1714,7 @@
     const label = el('label', labelText);
     label.htmlFor = control.id;
     wrapper.append(label, control);
+    wireDropdownLabel(label, control);
     return wrapper;
   }
 
@@ -1431,23 +1733,20 @@
       nameInput.value = field.name;
       nameInput.autocomplete = 'off';
 
-      const typeSelect = document.createElement('select');
-      typeSelect.id = idBase + '-type';
-      typeSelect.className = 'schema-field-type';
-      for (const [value, text] of [
-        ['string', 'Text (string)'],
-        ['number', 'Number'],
-        ['boolean', 'Yes or no (boolean)'],
-        ['array:string', 'List of text'],
-        ['array:number', 'List of numbers'],
-        ['array:boolean', 'List of yes-or-no values'],
-        ['object', 'Nested fields (object)'],
-      ]) {
-        const option = el('option', text);
-        option.value = value;
-        typeSelect.append(option);
-      }
-      typeSelect.value = field.typeValue;
+      const typeSelect = createDropdown({
+        id: idBase + '-type',
+        className: 'schema-field-type',
+        options: [
+          { value: 'string', label: 'Text (string)' },
+          { value: 'number', label: 'Number' },
+          { value: 'boolean', label: 'Yes or no (boolean)' },
+          { value: 'array:string', label: 'List of text' },
+          { value: 'array:number', label: 'List of numbers' },
+          { value: 'array:boolean', label: 'List of yes-or-no values' },
+          { value: 'object', label: 'Nested fields (object)' },
+        ],
+        value: field.typeValue,
+      });
 
       const descriptionInput = document.createElement('input');
       descriptionInput.type = 'text';
@@ -2683,16 +2982,14 @@
     const { ok, data } = await getJson('/api/monitors');
     if (!ok) return;
     const current = select.value;
-    select.replaceChildren();
-    const none = el('option', 'No monitor chosen');
-    none.value = '';
-    select.append(none);
-    for (const monitor of data.monitors || []) {
-      const option = el('option', monitor.url);
-      option.value = monitor.id;
-      select.append(option);
-    }
-    if (current) select.value = current;
+    const monitors = data.monitors || [];
+    select.setOptions(
+      [
+        { value: '', label: 'No monitor chosen' },
+        ...monitors.map((monitor) => ({ value: monitor.id, label: monitor.url })),
+      ],
+      monitors.some((monitor) => monitor.id === current) ? current : '',
+    );
   }
 
   async function runSchedule(schedule) {
