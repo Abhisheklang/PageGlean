@@ -12,7 +12,7 @@ The mark is "The Pick": four corner brackets closing on one amber grain dot, for
 - `logo-lockup.svg` and `logo-lockup-dark.svg`: the mark beside the wordmark, set in a plain sans (Arial, Helvetica, sans-serif) at one weight.
 - `favicon.svg`, `favicon-16x16.png`, `favicon-32x32.png`, `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`: the favicon set, rasterised from the SVG masters.
 - `social-preview.png`: the GitHub social preview image, 1280 by 640, rendered from `social-preview.html`. It still has to be set on the repository: GitHub takes it only through the repository's Settings page, under Social preview.
-- `build_assets.py`: the generator. It also copies the favicon set and the mark into `public/`, where the playground serves them.
+- `build_assets.py`: the generator. It also copies five files into `public/`, where the playground serves them: `favicon.svg`, `favicon-32x32.png`, `apple-touch-icon.png`, `logo.svg` and `logo-dark.svg`. The rest of the set stays in this directory.
 
 ## Rules
 
