@@ -151,7 +151,22 @@
     margin-top: auto;
     padding-top: 12px;
     border-top: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
+  .sidebar-footer .nav-item { flex: 1 1 auto; width: auto; }
+  .github-profile-link {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+    color: var(--muted);
+  }
+  .github-profile-link:hover { color: var(--ink); }
   .content {
     flex: 1 1 auto;
     min-width: 0;
@@ -708,6 +723,8 @@
   }
   #panel-settings .view-lede { margin-bottom: 4px; }
   #settings-llm-status { margin: 0 0 12px; color: var(--muted); font-size: 0.94rem; }
+  .settings-about { color: var(--muted); font-size: 0.94rem; }
+  .settings-about a { color: var(--ink); }
 
   /* --- Snippets ------------------------------------------------------------ */
   #snippet-output,
