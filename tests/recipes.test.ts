@@ -28,6 +28,17 @@ describe('recipe store', () => {
     expect(reread?.fields).toEqual({ price: 'span.price', title: 'h1' });
   });
 
+  it('keeps every recipe under concurrent saves', async () => {
+    const hosts = Array.from({ length: 8 }, (_, i) => `host${i}.example.com`);
+    await Promise.all(hosts.map((host) => store.save(host, { price: 'span.price' })));
+    const listed = await store.list();
+    for (const host of hosts) {
+      expect(listed.some((recipe) => recipe.host === host)).toBe(true);
+    }
+    const reread = await new RecipeStore(dir).list();
+    expect(reread.length).toBe(listed.length);
+  });
+
   it('replacing a recipe keeps its counters and creation time', async () => {
     const first = await store.save('example.com', { price: 'span.price' });
     await store.recordHeal('example.com', 'price', 'span.cost');
