@@ -146,7 +146,9 @@ function pdfPageToMarkdown(items: PdfItem[]): string {
 async function parsePdf(data: Buffer): Promise<ParseOutcome> {
   let doc;
   try {
-    doc = await getDocument({ data: new Uint8Array(data), verbosity: 0 }).promise;
+    // isEvalSupported off: parsed files are untrusted input, and the
+    // text extraction below never needs pdf.js to evaluate code.
+    doc = await getDocument({ data: new Uint8Array(data), verbosity: 0, isEvalSupported: false }).promise;
   } catch {
     throw new ScrapeError(
       'PARSE_FAILED',
