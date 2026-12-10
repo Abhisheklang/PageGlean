@@ -384,6 +384,22 @@ export function createApp(config: AppConfig): express.Express {
       });
       return;
     }
+    if (error instanceof URIError) {
+      // Express cannot decode a malformed percent escape in a path
+      // parameter (for example /api/snapshots/%ZZ) and throws before
+      // any route runs. That is the caller's bad address, not a
+      // server fault, so it answers as a plain 400 like every other
+      // malformed request.
+      logEvent('warn', 'validation_failed', { requestId, path: request.path });
+      response.status(400).json({
+        error: {
+          code: 'INVALID_REQUEST',
+          message: 'The request address could not be read. Check it for stray characters and try again.',
+          requestId,
+        },
+      });
+      return;
+    }
     if (error instanceof SyntaxError || bodyError?.type === 'entity.parse.failed') {
       logEvent('warn', 'validation_failed', { requestId, path: request.path });
       response.status(400).json({
