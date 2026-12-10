@@ -383,6 +383,11 @@
     align-items: end;
   }
   .field { flex: 1 1 420px; }
+  /* The Extract form pairs a one-line address field with a tall
+     schema box; bottom alignment (the form default, so buttons sit
+     level with single-line fields) left the address stranded at the
+     foot of the schema column. Its fields align to the top. */
+  #extract-form { align-items: start; }
   .field-small { flex: 0 1 150px; }
   .field-check {
     flex: 0 1 auto;
@@ -430,6 +435,10 @@
     flex: 0 0 auto;
   }
   input:focus, select:focus, textarea:focus {
+    outline: 2px solid var(--focus);
+    outline-offset: 1px;
+  }
+  button:focus-visible, a:focus-visible {
     outline: 2px solid var(--focus);
     outline-offset: 1px;
   }
@@ -482,7 +491,8 @@
   #monitor-detail button,
   #schedules-output button,
   #keys-output button,
-  #key-secret-box button {
+  #key-secret-box button,
+  .schema-field-remove {
     background: var(--panel);
     color: var(--ink);
     border-color: var(--line);
@@ -640,7 +650,6 @@
   table.endpoints .path {
     font-family: var(--font-mono);
     font-size: 0.85rem;
-    word-break: break-all;
   }
 
   /* --- Recents -------------------------------------------------------- */
@@ -796,10 +805,21 @@
      "more this way" instead of a hard mid-word clip. Wider than
      this, every item fits and no fade is applied. */
   @media (max-width: 720px) {
-    .sidebar-nav {
+    .sidebar-nav,
+    .table-scroll,
+    #keys-output:not(:empty),
+    #endpoints-output:not(:empty) {
       -webkit-mask-image: linear-gradient(to right, black calc(100% - 30px), transparent);
       mask-image: linear-gradient(to right, black calc(100% - 30px), transparent);
     }
+    .tabs {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      max-width: 100%;
+      -webkit-mask-image: linear-gradient(to right, black calc(100% - 30px), transparent);
+      mask-image: linear-gradient(to right, black calc(100% - 30px), transparent);
+    }
+    .tabs button { flex: 0 0 auto; }
   }
   @media (max-width: 640px) {
     .tabs { display: flex; }
