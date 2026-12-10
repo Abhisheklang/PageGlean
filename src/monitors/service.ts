@@ -110,7 +110,9 @@ export class MonitorService {
     };
     let result;
     try {
-      result = await this.deps.scrapeService.scrape(monitor.url);
+      result = await this.deps.scrapeService.scrape(monitor.url, {
+        ownerKeyId: monitor.ownerKeyId ?? null,
+      });
     } catch (error) {
       const record: ChangeRecord = {
         ...base,
@@ -201,7 +203,9 @@ export class MonitorService {
         await this.deps.store.updateSchedule(scheduleId, { lastDigest: digest });
       } else if (schedule.kind === 'crawl' && schedule.crawl) {
         const crawlOptions = schedule.crawl;
-        const job = this.deps.jobStore.create('crawl', schedule.url);
+        const job = this.deps.jobStore.create('crawl', schedule.url, {
+          ownerKeyId: schedule.ownerKeyId ?? null,
+        });
         const submitted = this.deps.jobRunner.submit(job, async (running) => {
           await runCrawl(running, this.deps.scrapeService, this.deps.config, schedule.url, {
             ...crawlOptions,

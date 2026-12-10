@@ -23,6 +23,10 @@ export interface Monitor {
   // existed have neither field; readers treat both as absent.
   webhook?: WebhookConfig;
   deliveries?: WebhookDelivery[];
+  // The API key that created the monitor, when one did. Kept from
+  // other key holders by the routes; older monitors have no field
+  // and are treated as unowned.
+  ownerKeyId?: string | null;
 }
 
 const MAX_DELIVERIES_PER_MONITOR = 20;
@@ -62,6 +66,9 @@ export interface Schedule {
   lastJobId?: string;
   runs: number;
   lastDigest: string | null;
+  // The API key that created the schedule, when one did. Same rule
+  // as monitors: kept from other key holders by the routes.
+  ownerKeyId?: string | null;
 }
 
 const MAX_CHANGES_PER_MONITOR = 100;
@@ -126,11 +133,17 @@ export class MonitorStore {
     return all.find((monitor) => monitor.id === id) ?? null;
   }
 
-  async createMonitor(url: string, intervalMs: number, webhook?: WebhookConfig): Promise<Monitor> {
+  async createMonitor(
+    url: string,
+    intervalMs: number,
+    webhook?: WebhookConfig,
+    ownerKeyId?: string | null,
+  ): Promise<Monitor> {
     const monitor: Monitor = {
       id: randomUUID(),
       url,
       intervalMs,
+      ownerKeyId: ownerKeyId ?? null,
       createdAt: new Date().toISOString(),
       lastCheckedAt: null,
       lastSnapshotId: null,

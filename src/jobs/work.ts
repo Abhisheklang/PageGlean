@@ -15,7 +15,7 @@ export async function scrapeIntoJob(
 ): Promise<ScrapeResult | null> {
   let result: ScrapeResult;
   try {
-    result = await service.scrape(url);
+    result = await service.scrape(url, { ownerKeyId: job.ownerKeyId });
   } catch (error) {
     if (error instanceof ScrapeError) {
       job.failures.push({ url, code: error.code, error: error.message });
@@ -65,7 +65,7 @@ export async function scrapeIntoJobDetailed(
 ): Promise<DetailedScrape | null> {
   let internal;
   try {
-    internal = await service.scrapeInternal(url);
+    internal = await service.scrapeInternal(url, { ownerKeyId: job.ownerKeyId });
   } catch (error) {
     if (error instanceof ScrapeError) {
       job.failures.push({ url, code: error.code, error: error.message });

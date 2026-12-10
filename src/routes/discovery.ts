@@ -2,6 +2,7 @@ import type { Express, Request, Response } from 'express';
 import { z } from 'zod';
 import { ScrapeError } from '../guard/errors.js';
 import { MapService } from '../map/siteMap.js';
+import { callerOf } from '../keys/auth.js';
 import { SearchService } from '../search/search.js';
 import type { ConcurrencyGate } from '../security/inbound.js';
 import { logEvent } from '../security/log.js';
@@ -118,7 +119,7 @@ export function registerDiscoveryRoutes(app: Express, deps: DiscoveryRoutesDeps)
         if (!parsed.success) {
           throw new ScrapeError('INVALID_REQUEST', describeIssues(parsed.error));
         }
-        const outcome = await searchService.search(parsed.data.query, parsed.data.limit);
+        const outcome = await searchService.search(parsed.data.query, parsed.data.limit, callerOf(response).keyId);
         response.json(outcome);
       });
     } catch (error) {

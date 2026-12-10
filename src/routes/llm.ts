@@ -5,6 +5,7 @@ import { inferSchemaFromHtml } from '../extract/infer.js';
 import { ExtractService } from '../extract/service.js';
 import { parseExtractionSchema } from '../extract/schema.js';
 import { ScrapeError } from '../guard/errors.js';
+import { callerOf, visibleToCaller } from '../keys/auth.js';
 import { AskService } from '../llm/ask.js';
 import { MODEL_NOT_CONFIGURED_MESSAGE, llmConfigured } from '../llm/client.js';
 import { groupEntities, type EntityInput } from '../llm/entities.js';
@@ -153,7 +154,9 @@ export function registerLlmRoutes(app: Express, deps: LlmRoutesDeps): void {
         let title: string | null;
         let source: Record<string, string>;
         if (url) {
-          const internal = await scrapeService.scrapeInternal(url);
+          const internal = await scrapeService.scrapeInternal(url, {
+            ownerKeyId: callerOf(response).keyId,
+          });
           html = internal.html;
           title = internal.result.title;
           source = { url, finalUrl: internal.result.finalUrl };
@@ -166,7 +169,7 @@ export function registerLlmRoutes(app: Express, deps: LlmRoutesDeps): void {
             );
           }
           const stored = await snapshots.get(snapshotId as string);
-          if (!stored) {
+          if (!stored || !visibleToCaller(callerOf(response), stored.meta.ownerKeyId)) {
             throw new ScrapeError(
               'SNAPSHOT_NOT_FOUND',
               'No snapshot with that ID is stored. List the stored snapshots with GET /api/snapshots.',
@@ -223,6 +226,28 @@ export function registerLlmRoutes(app: Express, deps: LlmRoutesDeps): void {
         if (model !== undefined && !llmConfigured(config)) {
           throw new ScrapeError('MODEL_NOT_CONFIGURED', MODEL_NOT_CONFIGURED_MESSAGE);
         }
+        const caller = callerOf(response);
+        if (crawlJobId !== undefined) {
+          const job = jobStore.get(crawlJobId);
+          if (!job || !visibleToCaller(caller, job.ownerKeyId)) {
+            throw new ScrapeError(
+              'JOB_NOT_FOUND',
+              'No job with that ID exists. Job IDs are returned when a crawl or batch is created, and finished jobs are kept for a limited time after they end.',
+              404,
+            );
+          }
+        } else if (snapshots) {
+          for (const id of snapshotIds as string[]) {
+            const stored = await snapshots.get(id);
+            if (stored && !visibleToCaller(caller, stored.meta.ownerKeyId)) {
+              throw new ScrapeError(
+                'SNAPSHOT_NOT_FOUND',
+                'No snapshot with that ID is stored. List the stored snapshots with GET /api/snapshots.',
+                404,
+              );
+            }
+          }
+        }
         const sources = crawlJobId
           ? askService.sourcesFromJob(crawlJobId)
           : await askService.sourcesFromSnapshots(snapshotIds as string[]);
@@ -268,7 +293,7 @@ export function registerLlmRoutes(app: Express, deps: LlmRoutesDeps): void {
           }
           const schema = parseExtractionSchema(rawSchema);
           const job = jobStore.get(crawlJobId as string);
-          if (!job) {
+          if (!job || !visibleToCaller(callerOf(response), job.ownerKeyId)) {
             throw new ScrapeError(
               'JOB_NOT_FOUND',
               'No job with that ID exists. Job IDs are returned when a crawl or batch is created, and finished jobs are kept for a limited time after they end.',

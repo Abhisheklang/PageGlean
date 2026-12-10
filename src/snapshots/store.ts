@@ -29,6 +29,10 @@ export interface SnapshotMeta {
   // Set after the fact by a crawl that auto-tagged this page: the
   // tags computed from the stored markdown, written by setTags.
   tags?: string[];
+  // The API key whose scrape stored this snapshot, when one did.
+  // Read by the routes to keep one key holder from reading another
+  // key's archive; never served in an API response.
+  ownerKeyId?: string | null;
 }
 
 export interface SnapshotInput {
@@ -39,6 +43,7 @@ export interface SnapshotInput {
   qualityScore: number;
   html: string;
   markdown: string;
+  ownerKeyId?: string | null;
 }
 
 export interface StoredSnapshot {
@@ -133,6 +138,7 @@ export class SnapshotStore {
       contentHash: createHash('sha256').update(input.html, 'utf8').digest('hex'),
       htmlBytes,
       markdownBytes,
+      ownerKeyId: input.ownerKeyId ?? null,
     };
     try {
       await writeFile(path.join(this.dir, `${meta.id}.html`), input.html, 'utf8');

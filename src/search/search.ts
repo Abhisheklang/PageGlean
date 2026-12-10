@@ -84,7 +84,7 @@ export class SearchService {
     private readonly fetchFn: FetchFn = fetchGuarded,
   ) {}
 
-  async search(query: string, limit: number): Promise<SearchOutcome> {
+  async search(query: string, limit: number, ownerKeyId: string | null = null): Promise<SearchOutcome> {
     const searchUrl = `${this.config.searchBaseUrl}?q=${encodeURIComponent(query)}`;
     let page;
     try {
@@ -110,7 +110,7 @@ export class SearchService {
     for (const hit of hits) {
       if (results.length >= limit) break;
       try {
-        const result = await this.service.scrape(hit.url);
+        const result = await this.service.scrape(hit.url, { ownerKeyId });
         if (result.status >= 400) {
           failures.push({
             url: hit.url,
