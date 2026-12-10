@@ -91,6 +91,29 @@ describe('the snapshot store bounds', () => {
     expect(await store.list()).toEqual([]);
   });
 
+  it('holds the cap under concurrent saves', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'pageglean-snaprace-'));
+    const store = new SnapshotStore(dir, 4000);
+    const html = 'x'.repeat(1700);
+    const results = await Promise.all(
+      Array.from({ length: 8 }, (_, i) =>
+        store.save({
+          url: `https://example.com/${i}`,
+          requestedUrl: `https://example.com/${i}`,
+          status: 200,
+          engine: 'fetch',
+          qualityScore: 10,
+          html,
+          markdown: 'text',
+        }),
+      ),
+    );
+    const saved = results.filter((meta) => meta !== null);
+    expect(saved.length).toBe(2);
+    expect(store.bytesUsed).toBeLessThanOrEqual(4000);
+    expect((await store.list()).length).toBe(2);
+  });
+
   it('round-trips a stored snapshot', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'pageglean-snaprt-'));
     const store = new SnapshotStore(dir, 1_000_000);

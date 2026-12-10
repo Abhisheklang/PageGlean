@@ -117,6 +117,11 @@ export class SnapshotStore {
     if (this.totalBytes + htmlBytes + markdownBytes > this.maxBytes) {
       return null;
     }
+    // The space is reserved before the first awaited write, in the
+    // same synchronous step as the cap check. Reserving after the
+    // writes let concurrent saves each pass the check against the
+    // same unspent total and together write far past the cap.
+    this.totalBytes += htmlBytes + markdownBytes;
     const meta: SnapshotMeta = {
       id: randomUUID(),
       url: input.url,
@@ -129,10 +134,14 @@ export class SnapshotStore {
       htmlBytes,
       markdownBytes,
     };
-    await writeFile(path.join(this.dir, `${meta.id}.html`), input.html, 'utf8');
-    await writeFile(path.join(this.dir, `${meta.id}.md`), input.markdown, 'utf8');
-    await writeFile(path.join(this.dir, `${meta.id}.json`), JSON.stringify(meta, null, 2), 'utf8');
-    this.totalBytes += htmlBytes + markdownBytes;
+    try {
+      await writeFile(path.join(this.dir, `${meta.id}.html`), input.html, 'utf8');
+      await writeFile(path.join(this.dir, `${meta.id}.md`), input.markdown, 'utf8');
+      await writeFile(path.join(this.dir, `${meta.id}.json`), JSON.stringify(meta, null, 2), 'utf8');
+    } catch (error) {
+      this.totalBytes -= htmlBytes + markdownBytes;
+      throw error;
+    }
     return meta;
   }
 
