@@ -591,13 +591,7 @@ The Extract view's schema builder, with the schema JSON above it in step with th
 
 ![The schema builder with two fields, title as text and price as a number, and the matching schema JSON above it](docs/screenshots/schema-builder.png)
 
-The dark theme over a finished scrape, the receipt and the markdown beside the raw HTML:
-
-![The playground in its dark theme: a scrape receipt and the cleaned markdown beside the raw HTML](docs/screenshots/dark-mode.png)
-
-A short recording of one scrape being run in the playground: [playground-scrape.mp4](docs/screenshots/playground-scrape.mp4), and as an animated image:
-
-![A recording of the playground: an address is typed, the scrape runs, and the result appears](docs/screenshots/playground-scrape.gif)
+A short recording of one scrape being run in the playground: [playground-scrape.mp4](docs/screenshots/playground-scrape.mp4).
 
 ## Licence
 

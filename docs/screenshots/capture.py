@@ -13,9 +13,7 @@ site, drives the playground in Chromium at 1280x860, and writes:
   jobs.png              the Jobs section with the finished crawl
   schema-builder.png    the Extract view's schema builder, with a
                         finished extraction under it
-  dark-mode.png         a finished scrape with the dark theme on
-  playground-scrape.mp4 and playground-scrape.gif
-                        a recording of one scrape being run
+  playground-scrape.mp4 a recording of one scrape being run
 
 Every capture is of the running application; nothing is mocked up.
 The first visit in each browser shows the welcome tour, which the
@@ -166,19 +164,6 @@ def main():
             page.screenshot(path=str(OUT / "schema-builder.png"))
             print("wrote schema-builder.png")
 
-            # The dark theme over a finished scrape. The theme is
-            # set in Settings, the only place it lives.
-            page.click("#section-settings")
-            choose_dropdown(page, "#settings-theme", "dark")
-            page.wait_for_timeout(300)
-            page.click("#section-play")
-            page.click("#tab-scrape")
-            page.wait_for_timeout(400)
-            page.locator("#output").scroll_into_view_if_needed()
-            page.wait_for_timeout(300)
-            page.screenshot(path=str(OUT / "dark-mode.png"))
-            print("wrote dark-mode.png")
-
             # The recording: one scrape, run at reading pace.
             VIDEO_DIR.mkdir(parents=True, exist_ok=True)
             context = browser.new_context(
@@ -200,20 +185,12 @@ def main():
 
         webm = next(VIDEO_DIR.glob("*.webm"))
         mp4 = OUT / "playground-scrape.mp4"
-        gif = OUT / "playground-scrape.gif"
         subprocess.run(
             ["ffmpeg", "-y", "-i", str(webm), "-movflags", "+faststart",
              "-pix_fmt", "yuv420p", str(mp4)],
             check=True, capture_output=True,
         )
-        subprocess.run(
-            ["ffmpeg", "-y", "-i", str(webm), "-vf",
-             "fps=10,scale=900:-1:flags=lanczos,split[s0][s1];"
-             "[s0]palettegen[p];[s1][p]paletteuse",
-             str(gif)],
-            check=True, capture_output=True,
-        )
-        print("wrote playground-scrape.mp4 and playground-scrape.gif")
+        print("wrote playground-scrape.mp4")
     finally:
         # The whole process group: terminating only the npx wrapper
         # leaves the tsx child holding the port.
