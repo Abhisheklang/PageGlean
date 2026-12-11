@@ -115,7 +115,7 @@
   </div>
 
   <section id="panel-scrape" role="tabpanel" aria-labelledby="tab-scrape">
-    <form id="scrape-form">
+    <form id="scrape-form" novalidate>
       <div class="field">
         <label for="url-input">Web page address</label>
         <input type="url" id="url-input" name="url" placeholder="https://example.com/article" required>
@@ -138,7 +138,7 @@
   </section>
 
   <section id="panel-crawl" role="tabpanel" aria-labelledby="tab-crawl" hidden>
-    <form id="crawl-form">
+    <form id="crawl-form" novalidate>
       <div class="field">
         <label for="crawl-url-input">Site address to start from</label>
         <input type="url" id="crawl-url-input" name="url" placeholder="https://example.com/" required>
@@ -162,7 +162,7 @@
   </section>
 
   <section id="panel-map" role="tabpanel" aria-labelledby="tab-map" hidden>
-    <form id="map-form">
+    <form id="map-form" novalidate>
       <div class="field">
         <label for="map-url-input">Site address</label>
         <input type="url" id="map-url-input" name="url" placeholder="https://example.com/" required>
@@ -178,7 +178,7 @@
   </section>
 
   <section id="panel-batch" role="tabpanel" aria-labelledby="tab-batch" hidden>
-    <form id="batch-form">
+    <form id="batch-form" novalidate>
       <div class="field">
         <label for="batch-urls-input">Web page addresses, one per line (at most 50)</label>
         <textarea id="batch-urls-input" name="urls" rows="6" placeholder="https://example.com/one&#10;https://example.com/two" required></textarea>
@@ -190,7 +190,7 @@
   </section>
 
   <section id="panel-extract" role="tabpanel" aria-labelledby="tab-extract" hidden>
-    <form id="extract-form">
+    <form id="extract-form" novalidate>
       <div class="field">
         <label for="extract-url-input">Web page address</label>
         <input type="url" id="extract-url-input" name="url" placeholder="https://example.com/product" required>
@@ -265,7 +265,7 @@
   <section id="panel-monitors" hidden>
     <h2 class="view-title">Monitors</h2>
     <p class="view-lede">Pages this server watches for changes. A check reads the page again and records what changed in its cleaned markdown.</p>
-    <form id="monitor-create-form">
+    <form id="monitor-create-form" novalidate>
       <div class="field">
         <label for="monitor-url-input">Web page address to watch</label>
         <input type="url" id="monitor-url-input" name="monitorUrl" placeholder="https://example.com/page" required>
@@ -284,7 +284,7 @@
   <section id="panel-schedules" hidden>
     <h2 class="view-title">Schedules</h2>
     <p class="view-lede">Recurring work on this server: crawls that run on a timer, and monitor checks that run on a timer and keep a digest of what changed.</p>
-    <form id="schedule-create-form">
+    <form id="schedule-create-form" novalidate>
       <div class="field">
         <label for="schedule-kind-input">What runs</label>
         <div class="pg-dropdown" id="schedule-kind-input" data-name="scheduleKind">
@@ -331,7 +331,7 @@
     </div>
     <p class="status" id="keys-status" role="status"></p>
     <div id="keys-signed-in" hidden>
-      <form id="key-create-form">
+      <form id="key-create-form" novalidate>
         <div class="field">
           <label for="key-name-input">Key name</label>
           <input type="text" id="key-name-input" name="keyName" placeholder="What this key is for" required>

@@ -1192,7 +1192,7 @@
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const url = input.value.trim();
-    if (!url) return;
+    if (!url) { status.textContent = 'Enter a web page address first.'; input.focus(); return; }
     const actions = readActionRows();
     if (actions === null) {
       status.textContent = 'Fix the browser actions first.';
@@ -1416,7 +1416,7 @@
   crawlForm.addEventListener('submit', (event) => {
     event.preventDefault();
     const url = document.getElementById('crawl-url-input').value.trim();
-    if (!url) return;
+    if (!url) { document.getElementById('crawl-status').textContent = 'Enter a site address first.'; return; }
     recordRecent(url, 'crawl');
     runJob('crawl', {
       url,
@@ -1454,7 +1454,7 @@
     const mapStatus = document.getElementById('map-status');
     const mapOutput = document.getElementById('map-output');
     const url = document.getElementById('map-url-input').value.trim();
-    if (!url) return;
+    if (!url) { mapStatus.textContent = 'Enter a site address first.'; return; }
     mapButton.disabled = true;
     mapStatus.textContent = 'Reading the sitemap and walking the site...';
     mapOutput.replaceChildren();
@@ -1559,7 +1559,7 @@
     const extractStatus = document.getElementById('extract-status');
     const extractOutput = document.getElementById('extract-output');
     const url = document.getElementById('extract-url-input').value.trim();
-    if (!url) return;
+    if (!url) { extractStatus.textContent = 'Enter a web page address first.'; return; }
     const fieldLines = document.getElementById('extract-fields-input').value
       .split('\n')
       .map((line) => line.trim())
@@ -2921,7 +2921,7 @@
     const status = document.getElementById('monitors-status');
     const url = document.getElementById('monitor-url-input').value.trim();
     const minutes = Number(document.getElementById('monitor-interval-input').value) || 60;
-    if (!url) return;
+    if (!url) { status.textContent = 'Enter a page address first.'; return; }
     const { ok, data } = await postJson('/api/monitors', { url, intervalMs: minutes * 60000 });
     if (!ok) {
       if (!authPromptTook(data)) {
