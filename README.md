@@ -15,8 +15,41 @@ Beyond one page, PageGlean can crawl a site, map a site's URLs without scraping 
 
 PageGlean runs as a web app with an HTTP API. You can self-host it with Docker, or run it directly with Node.
 
+<p align="center">
+  <a href="docs/screenshots/playground-scrape.mp4">Watch a short recording of one scrape being run in the playground</a>
+</p>
+
+## Screenshots
+
+These captures are of the running application, taken by the script in [docs/screenshots](docs/screenshots/capture.py), which starts the real server and drives the playground in Chromium. The pages being read are the local fixture site the test suite uses, so the addresses in the captures are local ones; the interface and the results are the application's own, unedited.
+
+**Scrape result** - A finished scrape: the receipt (engine, time, token counts for the raw HTML and the markdown), then the cleaned markdown beside the raw HTML ([details](#what-a-scrape-returns))
+
+![A scrape result in the playground: the receipt table, then the cleaned markdown and the raw HTML side by side](docs/screenshots/scrape-result.png)
+
+**Extract schema builder** - The Extract view's schema builder, with the schema JSON above it in step with the two fields ([details](#extract-structured-data))
+
+![The schema builder with two fields, title as text and price as a number, and the matching schema JSON above it](docs/screenshots/schema-builder.png)
+
+**Crawl results** - A finished crawl of the fixture site, page by page ([details](#crawl))
+
+![The crawl view after a crawl finishes: each page's title, address, status and cleaned markdown](docs/screenshots/crawl-view.png)
+
+**Jobs** - The Jobs section, with that crawl listed as done and its results one click away ([details](#batch))
+
+![The Jobs section: a finished crawl listed with its kind, address, status and progress, and a View results button](docs/screenshots/jobs.png)
+
+**API keys dashboard** - The Keys dashboard, signed in with the admin token from Settings, with one key just created (a new key is shown once, at creation) and the key list below it ([details](#api-keys-and-the-dashboard))
+
+![The playground's Keys section: the create-key form with the new key shown once, and the key list with the Production key's scopes, limits and state](docs/screenshots/dashboard-keys.png)
+
+**Settings** - The Settings section: the theme choice at the top, then the API key and admin token fields, the server address, and the language model section reporting that no provider is configured on this server, so the model controls are disabled ([details](#playground))
+
+![The playground's Settings section: the theme choice, API key and admin token fields, the server address, and the language model section with no provider configured](docs/screenshots/settings.png)
+
 ## Contents
 
+- [Screenshots](#screenshots)
 - [Run with Docker](#run-with-docker)
 - [Run with Node](#run-with-node)
 - [Use the API](#use-the-api)
@@ -47,7 +80,6 @@ PageGlean runs as a web app with an HTTP API. You can self-host it with Docker, 
 - [Configuration](#configuration)
 - [Development](#development)
 - [Limits](#limits)
-- [Screenshots](#screenshots)
 - [Licence](#licence)
 
 ## Run with Docker
@@ -562,36 +594,6 @@ The honest limits of this version:
 - Inside the browser renderer, each request is checked before it is sent, but Chromium resolves the name again when it connects, so the renderer cannot be pinned to the checked addresses the way the plain fetcher is.
 - Sites that block bots or require a login will often return little or nothing. PageGlean reports what it got, with the quality score and warnings, instead of pretending otherwise.
 - Uploaded PDFs are read from their text layer only. A scanned document with no text layer returns an empty result with a warning, and Word documents and other office formats are not accepted by the parse endpoint.
-
-## Screenshots
-
-These captures are of the running application, taken by the script in [docs/screenshots](docs/screenshots/capture.py), which starts the real server and drives the playground in Chromium. The pages being read are the local fixture site the test suite uses, so the addresses in the captures are local ones; the interface and the results are the application's own, unedited.
-
-The Settings section: the theme choice at the top, then the API key and admin token fields, the server address, and the language model section reporting that no provider is configured on this server, so the model controls are disabled:
-
-![The playground's Settings section: the theme choice, API key and admin token fields, the server address, and the language model section with no provider configured](docs/screenshots/settings.png)
-
-The Keys dashboard, signed in with the admin token from Settings, with one key just created (a new key is shown once, at creation) and the key list below it:
-
-![The playground's Keys section: the create-key form with the new key shown once, and the key list with the Production key's scopes, limits and state](docs/screenshots/dashboard-keys.png)
-
-A finished scrape: the receipt (engine, time, token counts for the raw HTML and the markdown), then the cleaned markdown beside the raw HTML:
-
-![A scrape result in the playground: the receipt table, then the cleaned markdown and the raw HTML side by side](docs/screenshots/scrape-result.png)
-
-A finished crawl of the fixture site, page by page:
-
-![The crawl view after a crawl finishes: each page's title, address, status and cleaned markdown](docs/screenshots/crawl-view.png)
-
-The Jobs section, with that crawl listed as done and its results one click away:
-
-![The Jobs section: a finished crawl listed with its kind, address, status and progress, and a View results button](docs/screenshots/jobs.png)
-
-The Extract view's schema builder, with the schema JSON above it in step with the two fields:
-
-![The schema builder with two fields, title as text and price as a number, and the matching schema JSON above it](docs/screenshots/schema-builder.png)
-
-A short recording of one scrape being run in the playground: [playground-scrape.mp4](docs/screenshots/playground-scrape.mp4).
 
 ## Licence
 
