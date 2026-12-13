@@ -376,6 +376,8 @@ After `npm run build`, an MCP client launches it like this:
 
 Or, from the source tree during development: `npx tsx src/mcp.ts`.
 
+PageGlean is also listed as a free skill on Agensi: [PageGlean: Clean Web Pages for LLM Work](https://www.agensi.io/skills/pageglean-clean-web-pages-for-llm-work).
+
 ## Embeddings
 
 Scrape and extract accept `includeEmbeddings: true`. PageGlean then sends the page's markdown, cut into chunks, to an OpenAI-compatible embeddings endpoint and returns the vectors unchanged in an `embeddings` field, with the model name recorded and one entry per chunk. The endpoint is configured by the operator, never by the page being read:
