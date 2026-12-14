@@ -7,4 +7,5 @@ coverage
 *.log
 docs
 tests
-scripts
+scripts/*
+!scripts/minifyPublic.mjs
