@@ -1,5 +1,11 @@
 # PageGlean runs as a web app. The image carries the Node server and the
 # Python Playwright helper used for pages that need JavaScript.
+#
+# Multi-arch: the base image, the Debian packages and Playwright's
+# Chromium all publish linux/amd64 and linux/arm64 builds, and nothing
+# in this file names an architecture, so one Dockerfile builds both:
+#   docker buildx build --platform linux/amd64,linux/arm64 .
+# The publish workflow builds and pushes both under one tag.
 
 FROM node:26-bookworm-slim AS build
 WORKDIR /app

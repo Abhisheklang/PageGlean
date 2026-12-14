@@ -83,10 +83,15 @@ describe('the MCP server', () => {
     expect(response.result.protocolVersion).toBe('2025-03-26');
   });
 
-  it('lists the six tools', async () => {
+  it('lists the tools', async () => {
     const response = await rpc('tools/list');
     const names = response.result.tools.map((tool: any) => tool.name).sort();
-    expect(names).toEqual(['crawl_start', 'crawl_status', 'extract', 'map', 'scrape', 'search']);
+    expect(names).toEqual([
+      'batch_start', 'batch_status', 'compare', 'crawl_script', 'crawl_start', 'crawl_status',
+      'entities', 'extract', 'infer_schema', 'jobs_list', 'map', 'monitors_list',
+      'parse', 'presets', 'recipes_list', 'schedules_list', 'scrape', 'search',
+      'snapshots_list', 'speech', 'usage_summary',
+    ]);
     for (const tool of response.result.tools) {
       expect(tool.inputSchema.type).toBe('object');
       expect(typeof tool.description).toBe('string');
@@ -151,7 +156,7 @@ describe('the MCP server', () => {
     // isError result and the server stays alive for the next call.
     expect(response.result.isError).toBe(true);
     const after = await rpc('tools/list');
-    expect(after.result.tools).toHaveLength(6);
+    expect(after.result.tools).toHaveLength(21);
   }, 30_000);
 
   it('answers an unknown method with a JSON-RPC error', async () => {

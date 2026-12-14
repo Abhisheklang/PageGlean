@@ -176,6 +176,75 @@ describe('the pageglean command line', () => {
     expect(commandHelp.out()).toContain('--schema-file');
   });
 
+  it('reads through the prefix route and prints metrics and presets', async () => {
+    const read = capture();
+    expect(await runCli(['read', `${fixtures.baseUrl}/article`], read.io)).toBe(0);
+    expect(read.out()).toContain('source:');
+    expect(read.out()).toContain('Gardens of the North');
+
+    const metrics = capture();
+    expect(await runCli(['metrics'], metrics.io)).toBe(0);
+    expect(metrics.out()).toContain('pageglean_up 1');
+
+    const presets = capture();
+    expect(await runCli(['presets'], presets.io)).toBe(0);
+    expect(presets.out()).toContain('reader');
+    expect(presets.out()).toContain('agent');
+  });
+
+  it('scrapes with a preset and page controls', async () => {
+    const run = capture();
+    const code = await runCli(
+      ['scrape', `${fixtures.baseUrl}/article`, '--preset', 'reader', '--json'],
+      run.io,
+    );
+    expect(code).toBe(0);
+    const parsed = JSON.parse(run.out());
+    expect(parsed.markdown).toContain('Gardens of the North');
+
+    const bad = capture();
+    expect(
+      await runCli(['scrape', `${fixtures.baseUrl}/article`, '--preset', 'nope'], bad.io),
+    ).toBe(2);
+    expect(bad.err()).toContain('Unknown preset');
+  });
+
+  it('batches, parses a file, and lists jobs and snapshots', async () => {
+    const batch = capture();
+    expect(
+      await runCli(['batch', `${fixtures.baseUrl}/article`, `${fixtures.baseUrl}/product`], batch.io),
+    ).toBe(0);
+    expect(batch.out()).toContain('Gardens of the North');
+
+    const noteFile = path.join(dataDir, 'note.txt');
+    writeFileSync(noteFile, 'A plain note about gardens.', 'utf8');
+    const parsed = capture();
+    expect(await runCli(['parse', noteFile], parsed.io)).toBe(0);
+    expect(parsed.out()).toContain('plain note');
+
+    const jobs = capture();
+    expect(await runCli(['jobs'], jobs.io)).toBe(0);
+    expect(JSON.parse(jobs.out()).count).toBeGreaterThanOrEqual(1);
+
+    const snapshots = capture();
+    expect(await runCli(['snapshots', '--limit', '5'], snapshots.io)).toBe(0);
+    expect(Array.isArray(JSON.parse(snapshots.out()).snapshots)).toBe(true);
+  });
+
+  it('accounts tokens from a saved result', async () => {
+    const resultFile = path.join(dataDir, 'result.json');
+    writeFileSync(
+      resultFile,
+      JSON.stringify({ tokens: { rawHtml: 400, markdown: 100, savedPercent: 75 } }),
+      'utf8',
+    );
+    const run = capture();
+    expect(await runCli(['usage', resultFile, '--price-per-1k', '2'], run.io)).toBe(0);
+    const summary = JSON.parse(run.out());
+    expect(summary.markdownTokens).toBe(100);
+    expect(summary.estimatedCost).toBeCloseTo(0.2);
+  });
+
   it(
     'runs as a process entry point',
     async () => {

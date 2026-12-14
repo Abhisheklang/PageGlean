@@ -1,5 +1,7 @@
 import * as cheerio from 'cheerio';
-import type { ExtractionSchema, FieldSpec } from './schema.js';
+import { extractContacts } from './contacts.js';
+import type { CollectKind, ExtractionSchema, FieldSpec } from './schema.js';
+import { evaluateXPath } from './xpath.js';
 
 // Deterministic structured extraction. No model is involved: a schema
 // field is filled from the page's own structured data first (JSON-LD,
@@ -9,7 +11,21 @@ import type { ExtractionSchema, FieldSpec } from './schema.js';
 // with a null value. Values are never guessed: a source only fills a
 // field when its text converts cleanly to the field's declared type.
 
-export type FieldSource = 'json-ld' | 'microdata' | 'meta' | 'table' | 'text' | 'recipe';
+export type FieldSource =
+  | 'json-ld'
+  | 'microdata'
+  | 'meta'
+  | 'table'
+  | 'text'
+  | 'recipe'
+  | 'selector'
+  | 'xpath'
+  | 'regex'
+  | 'contact'
+  // Only in the opt-in LLM-filled mode: the value came from the
+  // configured language model, not from a page source the extractor
+  // can point at. Deterministic extraction never produces it.
+  | 'llm-filled';
 
 export interface ExtractionOutcome {
   data: Record<string, unknown>;
@@ -88,7 +104,7 @@ function coerce(raw: unknown, spec: FieldSpec): unknown {
     }
     return undefined;
   }
-  if (spec.type === 'array' && spec.items) {
+  if (spec.type === 'array' && spec.items && spec.items.type !== 'object') {
     const itemSpec: FieldSpec = { type: spec.items.type };
     const list = Array.isArray(raw) ? raw : [raw];
     const values: unknown[] = [];
@@ -99,6 +115,13 @@ function coerce(raw: unknown, spec: FieldSpec): unknown {
     return values.length > 0 ? values : undefined;
   }
   return undefined;
+}
+
+// Coerces one raw value (from structured data, or from the opt-in
+// LLM-filled mode's answer) to a field's declared type. Undefined
+// means the value does not fit the type and must not fill the field.
+export function coerceValue(raw: unknown, spec: FieldSpec): unknown {
+  return coerce(raw, spec);
 }
 
 // --- Structured data sources ------------------------------------------
@@ -443,6 +466,9 @@ interface Sources {
   tables: TableData;
   pairs: Map<string, TextHit[]>;
   $: Api;
+  html: string;
+  baseUrl: string;
+  contactsCache?: ReturnType<typeof extractContacts>;
 }
 
 // Structured data does not always name a property the way a caller
@@ -554,6 +580,131 @@ function fromText(sources: Sources, name: string, spec: FieldSpec, path: string,
   return undefined;
 }
 
+
+// --- Caller-named locators and contact collection ----------------------
+
+// The text a selector match carries: a content or value attribute
+// when the element has one (meta and data elements), else its text,
+// else an href or src for link and image fields.
+function selectorValues($: Api, selector: string): string[] {
+  const values: string[] = [];
+  try {
+    $(selector).each((_, element) => {
+      const $element = $(element);
+      const value =
+        $element.attr('content') ??
+        $element.attr('value') ??
+        (collapse($element.text()) ||
+          $element.attr('href') ||
+          $element.attr('src') ||
+          '');
+      if (value && collapse(value)) values.push(collapse(value));
+    });
+  } catch {
+    return [];
+  }
+  return values;
+}
+
+const MAX_REGEX_TEXT_CHARS = 200_000;
+
+function regexValues(pageText: string, spec: FieldSpec): string[] {
+  if (!spec.regex) return [];
+  let pattern: RegExp;
+  try {
+    pattern = new RegExp(spec.regex, spec.type === 'array' ? 'g' : '');
+  } catch {
+    return [];
+  }
+  const text = pageText.slice(0, MAX_REGEX_TEXT_CHARS);
+  const values: string[] = [];
+  const pick = (match: RegExpExecArray): string | undefined => {
+    if (spec.regexGroup !== undefined) return match[spec.regexGroup];
+    return match.length > 1 ? match[1] : match[0];
+  };
+  if (spec.type === 'array') {
+    for (const match of text.matchAll(pattern)) {
+      const value = pick(match);
+      if (value !== undefined && collapse(value)) values.push(collapse(value));
+      if (values.length >= 500) break;
+    }
+  } else {
+    const match = pattern.exec(text);
+    const value = match ? pick(match) : undefined;
+    if (value !== undefined && collapse(value)) values.push(collapse(value));
+  }
+  return values;
+}
+
+function collectValues(sources: Sources, kind: CollectKind): string[] {
+  if (kind === 'links') {
+    const links: string[] = [];
+    const seen = new Set<string>();
+    sources.$('a[href]').each((_, element) => {
+      const href = (sources.$(element).attr('href') ?? '').trim();
+      if (!href || /^(javascript|mailto|tel):/i.test(href)) return;
+      try {
+        const absolute = new URL(href, sources.baseUrl || 'https://example.invalid/').toString();
+        if (!seen.has(absolute)) {
+          seen.add(absolute);
+          links.push(absolute);
+        }
+      } catch {
+        // A malformed href is not a link worth reporting.
+      }
+    });
+    return links;
+  }
+  const contacts = (sources.contactsCache ??= extractContacts(sources.html, sources.baseUrl));
+  if (kind === 'emails') return contacts.emails;
+  if (kind === 'phones') return contacts.phones;
+  return contacts.socialLinks.map((link) => link.url);
+}
+
+// A field named for contacts collects them even without an explicit
+// collect kind: "emails", "phone", "socialLinks" say what they want.
+function collectKindForName(name: string): CollectKind | null {
+  const wanted = normKey(name);
+  if (wanted === 'email' || wanted === 'emails' || wanted === 'emailaddress' || wanted === 'emailaddresses') return 'emails';
+  if (wanted === 'phone' || wanted === 'phones' || wanted === 'telephone' || wanted === 'phonenumber' || wanted === 'phonenumbers') return 'phones';
+  if (wanted === 'social' || wanted === 'sociallinks' || wanted === 'socialprofiles' || wanted === 'profiles') return 'social';
+  return null;
+}
+
+// Fills a leaf from the locator the caller named on the field, when
+// they named one. Returns the source that filled it, or null when
+// the field names no locator or the locator found nothing usable.
+function fromLocator(
+  sources: Sources,
+  spec: FieldSpec,
+  path: string,
+  outcome: ExtractionOutcome,
+): { source: FieldSource; value: unknown } | null {
+  let values: string[] = [];
+  let source: FieldSource | null = null;
+  if (spec.selector) {
+    values = selectorValues(sources.$, spec.selector);
+    source = 'selector';
+    if (values.length > 0) outcome.selectors[path] = spec.selector;
+  } else if (spec.xpath) {
+    try {
+      values = evaluateXPath(sources.html, spec.xpath).map((node) => node.value).filter((value) => value !== '');
+    } catch {
+      values = [];
+    }
+    source = 'xpath';
+  } else if (spec.regex) {
+    values = regexValues(sources.$('body').text(), spec);
+    source = 'regex';
+  } else if (spec.collect) {
+    values = collectValues(sources, spec.collect);
+    source = 'contact';
+  }
+  if (!source || values.length === 0) return null;
+  const value = spec.type === 'array' ? coerce(values, spec) : coerce(values[0] as string, spec);
+  return value === undefined ? null : { source, value };
+}
+
 // Fills one leaf field from the sources in their fixed order. Returns
 // true when a source filled it.
 function fillLeaf(
@@ -564,6 +715,12 @@ function fillLeaf(
   outcome: ExtractionOutcome,
   target: Record<string, unknown>,
 ): boolean {
+  const located = fromLocator(sources, spec, path, outcome);
+  if (located) {
+    target[name] = located.value;
+    outcome.fieldSources[path] = located.source;
+    return true;
+  }
   const attempts: Array<{ source: FieldSource; run: () => unknown }> = [
     { source: 'json-ld', run: () => fromStructured(sources.jsonLd, name, spec) },
     { source: 'microdata', run: () => fromStructured(sources.micro, name, spec) },
@@ -577,6 +734,16 @@ function fillLeaf(
           if (element) outcome.selectors[path] = selectorFor(sources.$, element);
         }
         return value;
+      },
+    },
+    {
+      source: 'contact',
+      run: () => {
+        const kind = collectKindForName(name);
+        if (!kind) return undefined;
+        const values = collectValues(sources, kind);
+        if (values.length === 0) return undefined;
+        return spec.type === 'array' ? coerce(values, spec) : coerce(values[0] as string, spec);
       },
     },
     { source: 'text', run: () => fromText(sources, name, spec, path, outcome) },
@@ -633,6 +800,158 @@ function fillObjectFrom(
   return out;
 }
 
+
+// --- Arrays of objects ---------------------------------------------------
+//
+// A list of records: products, rows, listings. The repeating element
+// comes from the caller's selector or XPath when they named one, from
+// structured data carrying an array under the field's name, from a
+// table whose headers name the subfields, or from repeated elements
+// classed with the field's name (products -> .product). Each record's
+// subfields read inside that record alone, so values never bleed
+// across items.
+
+function recordFromFragment(fragmentHtml: string, fields: Record<string, FieldSpec>): Record<string, unknown> {
+  const inner = extractFromHtml(fragmentHtml, { type: 'object', fields });
+  const record: Record<string, unknown> = {};
+  for (const name of Object.keys(fields)) {
+    record[name] = inner.data[name] === undefined ? null : inner.data[name];
+  }
+  return record;
+}
+
+function recordsFromStructured(
+  docs: Record<string, unknown>[],
+  name: string,
+  fields: Record<string, FieldSpec>,
+): Record<string, unknown>[] | null {
+  const index = buildKeyIndex(docs);
+  for (const key of keyCandidates(name)) {
+    for (const candidate of index.get(key) ?? []) {
+      if (!Array.isArray(candidate)) continue;
+      const objects = candidate.filter(
+        (item): item is Record<string, unknown> =>
+          item !== null && typeof item === 'object' && !Array.isArray(item),
+      );
+      if (objects.length === 0) continue;
+      return objects.map((object) => {
+        const objectIndex = buildKeyIndex([object]);
+        const record: Record<string, unknown> = {};
+        for (const [subName, subSpec] of Object.entries(fields)) {
+          if (subSpec.type === 'object' && subSpec.fields) {
+            record[subName] = fillObjectFrom([object], subSpec.fields);
+          } else if (subSpec.type === 'array' && subSpec.items?.type === 'object' && subSpec.items.fields) {
+            record[subName] = recordsFromStructured([object], subName, subSpec.items.fields);
+          } else {
+            const value = fromStructured(objectIndex, subName, subSpec);
+            record[subName] = value === undefined ? null : value;
+          }
+        }
+        return record;
+      });
+    }
+  }
+  return null;
+}
+
+function fillArrayOfObjects(
+  sources: Sources,
+  docs: { jsonLd: Record<string, unknown>[]; micro: Record<string, unknown>[] },
+  name: string,
+  spec: FieldSpec,
+  path: string,
+  outcome: ExtractionOutcome,
+  target: Record<string, unknown>,
+): void {
+  const fields = spec.items?.fields as Record<string, FieldSpec>;
+  const done = (records: Record<string, unknown>[], source: FieldSource): void => {
+    target[name] = records;
+    outcome.fieldSources[path] = source;
+  };
+
+  if (spec.selector) {
+    const fragments: string[] = [];
+    try {
+      sources.$(spec.selector).each((_, element) => {
+        const html = sources.$.html(element);
+        if (html) fragments.push(html);
+      });
+    } catch {
+      // An invalid selector was refused at schema validation when it
+      // came through the API; a direct caller gets a miss, not a crash.
+    }
+    if (fragments.length > 0) {
+      outcome.selectors[path] = spec.selector;
+      done(fragments.slice(0, 500).map((fragment) => recordFromFragment(fragment, fields)), 'selector');
+      return;
+    }
+  }
+  if (spec.xpath) {
+    let fragments: string[] = [];
+    try {
+      fragments = evaluateXPath(sources.html, spec.xpath).map((node) => node.html).filter((html) => html !== '');
+    } catch {
+      fragments = [];
+    }
+    if (fragments.length > 0) {
+      done(fragments.slice(0, 500).map((fragment) => recordFromFragment(fragment, fields)), 'xpath');
+      return;
+    }
+  }
+  const fromJsonLd = recordsFromStructured(docs.jsonLd, name, fields);
+  if (fromJsonLd) return done(fromJsonLd, 'json-ld');
+  const fromMicro = recordsFromStructured(docs.micro, name, fields);
+  if (fromMicro) return done(fromMicro, 'microdata');
+
+  // A table whose headers name at least half the subfields: each row
+  // is a record.
+  const subNames = Object.keys(fields);
+  const headerMatches = subNames.filter((subName) =>
+    sources.tables.headerRows.some((row) => row.has(normKey(subName))),
+  );
+  if (sources.tables.headerRows.length > 0 && headerMatches.length >= Math.ceil(subNames.length / 2)) {
+    const records = sources.tables.headerRows.map((row) => {
+      const record: Record<string, unknown> = {};
+      for (const [subName, subSpec] of Object.entries(fields)) {
+        const entry = row.get(normKey(subName));
+        const value = entry ? coerce(entry.text, subSpec) : undefined;
+        record[subName] = value === undefined ? null : value;
+      }
+      return record;
+    });
+    return done(records, 'table');
+  }
+
+  // Repeated elements classed or id'd with the field's name or its
+  // singular: .product elements for a products field.
+  const variants = [name, name.replace(/ies$/i, 'y'), name.replace(/s$/i, '')]
+    .map((variant) => normKey(variant))
+    .filter((variant, index, all) => variant !== '' && all.indexOf(variant) === index);
+  const fragments: string[] = [];
+  sources.$('[class], [id]').each((_, element) => {
+    const $element = sources.$(element);
+    const names = [
+      ...tokensOf($element.attr('class') ?? ''),
+      ...tokensOf($element.attr('id') ?? ''),
+    ].map((token) => normKey(token));
+    if (!names.some((token) => variants.includes(token))) return;
+    const html = sources.$.html(element);
+    if (html) fragments.push(html);
+  });
+  // Nested matches (a .product inside a .products wrapper, both
+  // matching) would double count; keep the smallest fragments, which
+  // are the items, when one contains another.
+  const items = fragments.filter(
+    (fragment) => !fragments.some((other) => other !== fragment && fragment.includes(other)),
+  );
+  if (items.length >= 2) {
+    return done(items.slice(0, 500).map((fragment) => recordFromFragment(fragment, fields)), 'text');
+  }
+
+  target[name] = null;
+  outcome.missing.push(path);
+}
+
 function fillFields(
   sources: Sources,
   docs: { jsonLd: Record<string, unknown>[]; micro: Record<string, unknown>[] },
@@ -643,6 +962,10 @@ function fillFields(
 ): void {
   for (const [name, spec] of Object.entries(fields)) {
     const path = prefix ? `${prefix}.${name}` : name;
+    if (spec.type === 'array' && spec.items?.type === 'object' && spec.items.fields) {
+      fillArrayOfObjects(sources, docs, name, spec, path, outcome, target);
+      continue;
+    }
     if (spec.type === 'object' && spec.fields) {
       const fromJsonLd = fillObjectFrom(docs.jsonLd, spec.fields);
       const fromMicro = fromJsonLd ? null : fillObjectFrom(docs.micro, spec.fields);
@@ -680,7 +1003,11 @@ function fillFields(
 }
 
 // Runs the deterministic extraction over one page of HTML.
-export function extractFromHtml(html: string, schema: ExtractionSchema): ExtractionOutcome {
+export function extractFromHtml(
+  html: string,
+  schema: ExtractionSchema,
+  baseUrl = '',
+): ExtractionOutcome {
   const $ = cheerio.load(html);
   const jsonLdDocs = collectJsonLd($);
   const microItems = collectMicrodata($);
@@ -697,6 +1024,8 @@ export function extractFromHtml(html: string, schema: ExtractionSchema): Extract
     tables: collectTables($),
     pairs: collectLabelPairs($),
     $,
+    html,
+    baseUrl,
   };
   const outcome: ExtractionOutcome = { data: {}, fieldSources: {}, missing: [], selectors: {} };
   fillFields(sources, { jsonLd: jsonLdDocs, micro: microItems }, schema.fields, '', outcome, outcome.data);

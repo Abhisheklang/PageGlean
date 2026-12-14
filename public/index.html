@@ -115,14 +115,55 @@
   </div>
 
   <section id="panel-scrape" role="tabpanel" aria-labelledby="tab-scrape">
-    <form id="scrape-form" novalidate>
+    <form id="scrape-form">
       <div class="field">
         <label for="url-input">Web page address</label>
         <input type="url" id="url-input" name="url" placeholder="https://example.com/article" required>
       </div>
-      <div class="field field-check">
-        <input type="checkbox" id="scrape-transcribe" name="transcribeMedia">
-        <label for="scrape-transcribe">Transcribe audio and video embedded in the page</label>
+      <div class="field">
+        <label for="scrape-preset">Preset</label>
+        <div class="pg-dropdown" id="scrape-preset" data-name="scrapePreset">
+          <span data-value="none">No preset</span>
+          <span data-value="reader">Reader</span>
+          <span data-value="index">Index</span>
+          <span data-value="research">Research</span>
+          <span data-value="agent">Agent</span>
+        </div>
+        <p class="hint" id="scrape-preset-hint">Reader: front matter and fit markdown. Index: plain text in heading chunks. Research: citations and heading chunks. Agent: structured chunks, a token cap, links as text. Options set beside the preset win. The default preset lives in Settings.</p>
+      </div>
+      <div class="option-grid">
+        <div class="field field-check">
+          <input type="checkbox" id="scrape-transcribe" name="transcribeMedia">
+          <label for="scrape-transcribe">Transcribe audio and video embedded in the page</label>
+        </div>
+        <div class="field field-check">
+          <input type="checkbox" id="scrape-citations" name="citations">
+          <label for="scrape-citations">Numbered citations</label>
+        </div>
+        <div class="field field-check">
+          <input type="checkbox" id="scrape-privacy" name="privacyMode">
+          <label for="scrape-privacy">Privacy network log</label>
+        </div>
+        <div class="field field-check">
+          <input type="checkbox" id="scrape-embeddings" name="includeEmbeddings">
+          <label for="scrape-embeddings">Embeddings, when the server has an endpoint configured</label>
+        </div>
+        <div class="field field-check">
+          <input type="checkbox" id="scrape-screenshot" name="includeScreenshot">
+          <label for="scrape-screenshot">Screenshot of the rendered page</label>
+        </div>
+        <div class="field field-check">
+          <input type="checkbox" id="scrape-fit" name="fitMarkdown">
+          <label for="scrape-fit">Fit markdown beside the full markdown</label>
+        </div>
+      </div>
+      <div class="field">
+        <label for="scrape-target">Keep only these parts of the page (CSS selectors, one per line)</label>
+        <textarea id="scrape-target" name="targetSelectors" rows="2" placeholder="article"></textarea>
+      </div>
+      <div class="field">
+        <label for="scrape-remove">Remove these parts first (CSS selectors, one per line)</label>
+        <textarea id="scrape-remove" name="removeSelectors" rows="2" placeholder=".cookie-banner"></textarea>
       </div>
       <div class="actions-editor">
         <h2>Browser actions</h2>
@@ -138,14 +179,14 @@
   </section>
 
   <section id="panel-crawl" role="tabpanel" aria-labelledby="tab-crawl" hidden>
-    <form id="crawl-form" novalidate>
+    <form id="crawl-form">
       <div class="field">
         <label for="crawl-url-input">Site address to start from</label>
         <input type="url" id="crawl-url-input" name="url" placeholder="https://example.com/" required>
       </div>
       <div class="field field-small">
         <label for="crawl-max-pages">Maximum pages</label>
-        <input type="number" id="crawl-max-pages" name="maxPages" min="1" max="100" value="10">
+        <input type="number" id="crawl-max-pages" name="maxPages" min="1" max="100000" value="10">
       </div>
       <div class="field field-small">
         <label for="crawl-max-depth">Maximum depth</label>
@@ -155,6 +196,19 @@
         <input type="checkbox" id="crawl-external" name="allowExternalLinks">
         <label for="crawl-external">Follow links to other sites</label>
       </div>
+      <div class="field">
+        <label for="crawl-goal">Goal, in plain words (optional)</label>
+        <input type="text" id="crawl-goal" name="goal" placeholder="pricing and plans">
+        <p class="hint">With a goal, the crawl visits the queued pages that look most relevant first and scores each result page.</p>
+      </div>
+      <div class="field field-small">
+        <label for="crawl-budget-tokens">Token budget for the whole crawl (optional)</label>
+        <input type="number" id="crawl-budget-tokens" name="budgetTokens" min="1" placeholder="50000">
+      </div>
+      <div class="field field-check">
+        <input type="checkbox" id="crawl-autotag" name="autoTag">
+        <label for="crawl-autotag">Tag each page with its frequent words</label>
+      </div>
       <button type="submit" id="crawl-submit">Crawl</button>
     </form>
     <p class="status" id="crawl-status" role="status"></p>
@@ -162,7 +216,7 @@
   </section>
 
   <section id="panel-map" role="tabpanel" aria-labelledby="tab-map" hidden>
-    <form id="map-form" novalidate>
+    <form id="map-form">
       <div class="field">
         <label for="map-url-input">Site address</label>
         <input type="url" id="map-url-input" name="url" placeholder="https://example.com/" required>
@@ -178,7 +232,7 @@
   </section>
 
   <section id="panel-batch" role="tabpanel" aria-labelledby="tab-batch" hidden>
-    <form id="batch-form" novalidate>
+    <form id="batch-form">
       <div class="field">
         <label for="batch-urls-input">Web page addresses, one per line (at most 50)</label>
         <textarea id="batch-urls-input" name="urls" rows="6" placeholder="https://example.com/one&#10;https://example.com/two" required></textarea>
@@ -190,7 +244,7 @@
   </section>
 
   <section id="panel-extract" role="tabpanel" aria-labelledby="tab-extract" hidden>
-    <form id="extract-form" novalidate>
+    <form id="extract-form">
       <div class="field">
         <label for="extract-url-input">Web page address</label>
         <input type="url" id="extract-url-input" name="url" placeholder="https://example.com/product" required>
@@ -230,6 +284,20 @@
         <ul id="pick-list" class="pick-list"></ul>
         <button type="button" id="pick-clear" class="quiet" hidden>Clear picked fields</button>
       </div>
+      <div class="option-grid">
+        <div class="field field-check">
+          <input type="checkbox" id="extract-verify" name="verifyVisually">
+          <label for="extract-verify">Check each value appears in the rendered page</label>
+        </div>
+        <div class="field field-check">
+          <input type="checkbox" id="extract-citations" name="citations">
+          <label for="extract-citations">Numbered citations</label>
+        </div>
+        <div class="field field-check">
+          <input type="checkbox" id="extract-embeddings" name="includeEmbeddings">
+          <label for="extract-embeddings">Embeddings, when the server has an endpoint configured</label>
+        </div>
+      </div>
       <button type="submit" id="extract-submit">Extract</button>
     </form>
     <p class="status" id="extract-status" role="status"></p>
@@ -265,7 +333,7 @@
   <section id="panel-monitors" hidden>
     <h2 class="view-title">Monitors</h2>
     <p class="view-lede">Pages this server watches for changes. A check reads the page again and records what changed in its cleaned markdown.</p>
-    <form id="monitor-create-form" novalidate>
+    <form id="monitor-create-form">
       <div class="field">
         <label for="monitor-url-input">Web page address to watch</label>
         <input type="url" id="monitor-url-input" name="monitorUrl" placeholder="https://example.com/page" required>
@@ -284,7 +352,7 @@
   <section id="panel-schedules" hidden>
     <h2 class="view-title">Schedules</h2>
     <p class="view-lede">Recurring work on this server: crawls that run on a timer, and monitor checks that run on a timer and keep a digest of what changed.</p>
-    <form id="schedule-create-form" novalidate>
+    <form id="schedule-create-form">
       <div class="field">
         <label for="schedule-kind-input">What runs</label>
         <div class="pg-dropdown" id="schedule-kind-input" data-name="scheduleKind">
@@ -331,7 +399,7 @@
     </div>
     <p class="status" id="keys-status" role="status"></p>
     <div id="keys-signed-in" hidden>
-      <form id="key-create-form" novalidate>
+      <form id="key-create-form">
         <div class="field">
           <label for="key-name-input">Key name</label>
           <input type="text" id="key-name-input" name="keyName" placeholder="What this key is for" required>
@@ -444,6 +512,27 @@
       <p class="hint">Free text, for a model the list above does not show. When this box has text it overrides the model and sub-model choices.</p>
     </div>
     <p class="hint" id="settings-other-providers"></p>
+    <h3>Scrape defaults</h3>
+    <div class="field">
+      <label for="settings-preset">Default preset</label>
+      <div class="pg-dropdown" id="settings-preset" data-name="settingsPreset">
+        <span data-value="none">No preset</span>
+        <span data-value="reader">Reader</span>
+        <span data-value="index">Index</span>
+        <span data-value="research">Research</span>
+        <span data-value="agent">Agent</span>
+      </div>
+      <p class="hint">Applied to the Scrape view. The preset can still be changed there for one scrape.</p>
+    </div>
+    <div class="field field-small">
+      <label for="settings-price">Your price per 1,000 markdown tokens (optional)</label>
+      <input type="number" id="settings-price" name="settingsPrice" min="0" step="any" placeholder="0.002">
+      <p class="hint">PageGlean charges nothing and knows no provider prices. With a price here, a scrape receipt shows an estimated cost at your price. Kept in this tab only.</p>
+    </div>
+    <h3>Developer surfaces</h3>
+    <p>Prefix reading: put a page address after <code>/read/</code> on this server and the answer is markdown text, for tools that can only fetch a URL. For example <code id="settings-read-example">/read/https://example.com/article</code>.</p>
+    <p>Metrics: <a href="/metrics" target="_blank" rel="noreferrer">/metrics</a> serves Prometheus text counts and handler time by route shape, with no requested address or key material in any label. On a server that requires keys, both surfaces need a key or the dashboard session, like the API.</p>
+    <p>The command line, the TypeScript client in <code>sdk/</code>, the Python client in <code>sdk/python/</code> and the MCP server cover the same API. The Endpoints section lists every route this server publishes.</p>
     <h3>Welcome tour</h3>
     <p>The short tour that opens the first time the playground is visited in a browser.</p>
     <button type="button" id="settings-show-tour" class="quiet">Show the welcome tour</button>
@@ -453,7 +542,7 @@
 
   <section id="playground-tools" aria-labelledby="playground-tools-heading">
     <h2 id="playground-tools-heading">Request code and shareable link</h2>
-    <p>The code below is generated from the active view and the values currently in its form. It uses the PAGEGLEAN_API_KEY environment variable as a placeholder when a key is present in the playground; the key itself is not written into the code or the shareable link.</p>
+    <p>The code below is generated from the active view and the values currently in its form. When a key is present in the playground, the code names the PAGEGLEAN_API_KEY environment variable instead of the key; the key itself is not written into the code or the shareable link.</p>
     <div class="field">
       <label for="snippet-language">Code language</label>
       <div class="pg-dropdown" id="snippet-language" data-name="snippetLanguage">

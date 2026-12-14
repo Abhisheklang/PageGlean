@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pageglean"
+version = "0.1.0"
+description = "Python client for a PageGlean server: scrape pages into clean markdown, extract structured data, crawl, batch, search, and manage monitors, schedules and API keys."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Abhishek Kumar" }]
+requires-python = ">=3.9"
+keywords = ["web-scraping", "markdown", "api-client", "data-extraction", "llm", "crawler"]
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Internet :: WWW/HTTP",
+]
+
+[project.urls]
+Homepage = "https://github.com/Abhisheklang/PageGlean"
+Repository = "https://github.com/Abhisheklang/PageGlean"
+Issues = "https://github.com/Abhisheklang/PageGlean/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]

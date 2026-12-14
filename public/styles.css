@@ -920,3 +920,24 @@
     .jump-kbd { display: none; }
     .jump input { padding-right: 15px; }
   }
+
+  /* Option checkboxes in two rounded columns on wide screens, one
+     column on narrow ones, so labels never clip. */
+  .option-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+    gap: 2px 20px;
+  }
+  .result-screenshot {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    border-radius: var(--radius-box);
+    border: 1px solid var(--line);
+    margin: 12px 0;
+  }
+  .pg-dropdown-value { min-width: 0; flex: 1 1 auto; text-align: left; }
+  #panel-settings code { overflow-wrap: anywhere; }
+  #scrape-form { align-items: start; }
+  #scrape-form .option-grid,
+  #extract-form .option-grid { flex: 1 1 100%; }

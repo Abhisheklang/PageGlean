@@ -130,7 +130,7 @@ describe('schema validation', () => {
     expect(() =>
       parseExtractionSchema({
         type: 'object',
-        fields: { title: { type: 'string', selector: '.x' } },
+        fields: { title: { type: 'string', bogus: '.x' } },
       }),
     ).toThrow(/not in the supported subset/);
   });

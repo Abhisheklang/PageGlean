@@ -38,6 +38,17 @@ export interface TranscriptionSettings {
   model: string;
 }
 
+// An OpenAI-compatible speech endpoint (text to speech). The key may
+// be null when the operator set only the endpoint and model and each
+// caller sends their own key for the request; the endpoint is always
+// the operator's, never the caller's choice.
+export interface SpeechSettings {
+  baseUrl: string;
+  apiKey: string | null;
+  model: string;
+  voice: string;
+}
+
 export interface AppConfig {
   port: number;
   userAgent: string;
@@ -105,6 +116,47 @@ export interface AppConfig {
   // (PAGEGLEAN_QUARRY_PAGES_PATH). Null when unset: the export then
   // only returns the records, and the operator files them by hand.
   quarryPagesPath: string | null;
+  // The largest maxPages one crawl may ask for
+  // (PAGEGLEAN_CRAWL_MAX_PAGES). The per-request value is checked
+  // against this operator cap, so a big crawl is a deployment choice,
+  // not something a caller can raise on its own.
+  crawlMaxPages: number;
+  // The most URLs one crawl tracks in its frontier, however large the
+  // sitemap and link graph are (PAGEGLEAN_CRAWL_MAX_DISCOVERED).
+  crawlMaxDiscovered: number;
+  // When true (the default), jobs and crawl frontiers are written to
+  // jobs.json in the data directory and unfinished jobs resume after
+  // a restart. PAGEGLEAN_JOBS_PERSIST=0 keeps jobs in memory only.
+  jobsPersist: boolean;
+  // The browser engine renders use unless a capture asks for another
+  // (PAGEGLEAN_BROWSER_ENGINE: chromium, firefox or webkit). The
+  // matching Playwright browser must be installed for the renderer
+  // Python; a missing one is a plain render error naming the engine.
+  browserEngine: 'chromium' | 'firefox' | 'webkit';
+  // A remote Chromium DevTools Protocol endpoint the operator runs
+  // (PAGEGLEAN_BROWSER_CDP_ENDPOINT), or null to launch a local
+  // browser. Operator-only on purpose: a caller-supplied CDP address
+  // would hand the caller control of a browser inside the network.
+  // Chromium only; Firefox and WebKit renders ignore it and say so.
+  browserCdpEndpoint: string | null;
+  // The passphrase browser profile state is encrypted with at rest
+  // (PAGEGLEAN_PROFILE_ENCRYPTION_KEY), or null to use a generated
+  // key file kept beside the profiles with owner-only permissions.
+  // A secret: read from the environment, never logged or served.
+  profileEncryptionKey: string | null;
+  // The largest single file a browser download capture returns
+  // (PAGEGLEAN_DOWNLOAD_MAX_BYTES). Bigger downloads are refused and
+  // reported, never truncated into a corrupt file.
+  downloadMaxBytes: number;
+  // The OpenAI-compatible speech endpoint behind POST /api/speech, or
+  // null when the operator has not configured one. Speech then
+  // answers 501; PageGlean ships no voice of its own.
+  speech: SpeechSettings | null;
+  // Most characters one speech request may carry
+  // (PAGEGLEAN_SPEECH_MAX_CHARS) and most audio bytes one speech
+  // answer may return (PAGEGLEAN_SPEECH_MAX_BYTES).
+  speechMaxChars: number;
+  speechMaxBytes: number;
 }
 
 function readInt(
@@ -257,6 +309,75 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     model: 'PAGEGLEAN_TRANSCRIBE_MODEL',
   });
 
+  // Speech settings: endpoint and model together, key optional (a
+  // caller key can stand in for it per request), voice optional with
+  // a plain default. A key or voice on its own is a startup error,
+  // like every other partial provider setup.
+  const speechBaseUrl = readOptionalString(env, 'PAGEGLEAN_SPEECH_BASE_URL');
+  const speechApiKey = readOptionalString(env, 'PAGEGLEAN_SPEECH_API_KEY');
+  const speechModel = readOptionalString(env, 'PAGEGLEAN_SPEECH_MODEL');
+  const speechVoice = readOptionalString(env, 'PAGEGLEAN_SPEECH_VOICE');
+  let speech: SpeechSettings | null = null;
+  if (speechBaseUrl !== null || speechModel !== null || speechApiKey !== null || speechVoice !== null) {
+    if (speechBaseUrl === null || speechModel === null) {
+      const missing = [
+        ...(speechBaseUrl === null ? ['PAGEGLEAN_SPEECH_BASE_URL'] : []),
+        ...(speechModel === null ? ['PAGEGLEAN_SPEECH_MODEL'] : []),
+      ];
+      throw new ConfigError(
+        `The speech settings are incomplete: ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} not set. Set PAGEGLEAN_SPEECH_BASE_URL and PAGEGLEAN_SPEECH_MODEL together (PAGEGLEAN_SPEECH_API_KEY and PAGEGLEAN_SPEECH_VOICE are optional), or remove all four to leave speech off.`,
+      );
+    }
+    let parsedSpeech: URL;
+    try {
+      parsedSpeech = new URL(speechBaseUrl);
+    } catch {
+      throw new ConfigError(
+        'PAGEGLEAN_SPEECH_BASE_URL must be a full web address, for example https://api.openai.com/v1. Fix the value, or remove the speech variables to leave speech off.',
+      );
+    }
+    if (parsedSpeech.protocol !== 'http:' && parsedSpeech.protocol !== 'https:') {
+      throw new ConfigError(
+        `PAGEGLEAN_SPEECH_BASE_URL must start with http:// or https://. Got a ${parsedSpeech.protocol} address.`,
+      );
+    }
+    speech = {
+      baseUrl: speechBaseUrl.replace(/\/+$/, ''),
+      apiKey: speechApiKey,
+      model: speechModel,
+      voice: speechVoice ?? 'alloy',
+    };
+  }
+
+  const browserEngineRaw = readOptionalString(env, 'PAGEGLEAN_BROWSER_ENGINE') ?? 'chromium';
+  if (
+    browserEngineRaw !== 'chromium' &&
+    browserEngineRaw !== 'firefox' &&
+    browserEngineRaw !== 'webkit'
+  ) {
+    throw new ConfigError(
+      `PAGEGLEAN_BROWSER_ENGINE must be chromium, firefox or webkit. Got "${browserEngineRaw}". Fix the value, or remove the variable to use chromium.`,
+    );
+  }
+  const browserEngine = browserEngineRaw;
+
+  const browserCdpEndpoint = readOptionalString(env, 'PAGEGLEAN_BROWSER_CDP_ENDPOINT');
+  if (browserCdpEndpoint !== null) {
+    let parsedCdp: URL;
+    try {
+      parsedCdp = new URL(browserCdpEndpoint);
+    } catch {
+      throw new ConfigError(
+        'PAGEGLEAN_BROWSER_CDP_ENDPOINT must be a full address, for example http://127.0.0.1:9222. Fix the value, or remove the variable to launch a local browser.',
+      );
+    }
+    if (!['http:', 'https:', 'ws:', 'wss:'].includes(parsedCdp.protocol)) {
+      throw new ConfigError(
+        `PAGEGLEAN_BROWSER_CDP_ENDPOINT must start with http://, https://, ws:// or wss://. Got a ${parsedCdp.protocol} address.`,
+      );
+    }
+  }
+
   return {
     port: readInt(env, 'PORT', 3000, 1, 65535),
     userAgent: USER_AGENT,
@@ -302,5 +423,27 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     transcription,
     transcribeMaxEmbedded: readInt(env, 'PAGEGLEAN_TRANSCRIBE_MAX_EMBEDDED', 3, 1, 10),
     quarryPagesPath: readOptionalString(env, 'PAGEGLEAN_QUARRY_PAGES_PATH'),
+    crawlMaxPages: readInt(env, 'PAGEGLEAN_CRAWL_MAX_PAGES', 1000, 1, 100_000),
+    crawlMaxDiscovered: readInt(env, 'PAGEGLEAN_CRAWL_MAX_DISCOVERED', 10_000, 10, 1_000_000),
+    jobsPersist: readSwitch(env, 'PAGEGLEAN_JOBS_PERSIST', true),
+    browserEngine,
+    browserCdpEndpoint,
+    profileEncryptionKey: readOptionalString(env, 'PAGEGLEAN_PROFILE_ENCRYPTION_KEY'),
+    speech,
+    speechMaxChars: readInt(env, 'PAGEGLEAN_SPEECH_MAX_CHARS', 4000, 1, 20_000),
+    speechMaxBytes: readInt(
+      env,
+      'PAGEGLEAN_SPEECH_MAX_BYTES',
+      10 * 1024 * 1024,
+      1024,
+      100 * 1024 * 1024,
+    ),
+    downloadMaxBytes: readInt(
+      env,
+      'PAGEGLEAN_DOWNLOAD_MAX_BYTES',
+      10 * 1024 * 1024,
+      1024,
+      100 * 1024 * 1024,
+    ),
   };
 }

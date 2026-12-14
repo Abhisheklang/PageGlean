@@ -75,8 +75,8 @@ const scheduleRequest = z
     intervalMs: intervalField,
     crawl: z
       .object({
-        maxPages: z.number().int().min(1).max(100).default(10),
-        maxDepth: z.number().int().min(0).max(5).default(2),
+        maxPages: z.number().int().min(1).max(100_000).default(10),
+        maxDepth: z.number().int().min(0).max(10).default(2),
         includePatterns: z.array(z.string().max(200)).max(10).default([]),
         excludePatterns: z.array(z.string().max(200)).max(10).default([]),
         allowExternalLinks: z.boolean().default(false),

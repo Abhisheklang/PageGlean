@@ -13,6 +13,8 @@ import { listenApp, testConfig, type RunningApp } from '../../tests/helpers.js';
 
 const METHOD_FOR_OPERATION: Record<string, string> = {
   'GET /health': 'health',
+  'GET /metrics': 'metrics',
+  'GET /read/{splat}': 'read',
   'GET /api/openapi.json': 'openapi',
   'GET /api/config/summary': 'configSummary',
   'GET /api/jobs': 'jobs',
@@ -31,11 +33,22 @@ const METHOD_FOR_OPERATION: Record<string, string> = {
   'GET /api/crawl/{id}/results': 'crawlResults',
   'GET /api/crawl/{id}/stream': 'streamCrawl',
   'DELETE /api/crawl/{id}': 'cancelCrawl',
+  'POST /api/crawl/{id}/pause': 'pauseCrawl',
+  'POST /api/crawl/{id}/resume': 'resumeCrawl',
+  'GET /api/crawl/{id}/script': 'crawlScript',
   'POST /api/batch': 'startBatch',
   'GET /api/batch/{id}': 'getBatch',
   'GET /api/batch/{id}/results': 'batchResults',
   'GET /api/batch/{id}/stream': 'streamBatch',
   'DELETE /api/batch/{id}': 'cancelBatch',
+  'POST /api/batch/{id}/pause': 'pauseBatch',
+  'POST /api/batch/{id}/resume': 'resumeBatch',
+  'POST /api/speech': 'speech',
+  'POST /api/browser/capture': 'browserCapture',
+  'POST /api/browser/profiles': 'createBrowserProfile',
+  'GET /api/browser/profiles': 'listBrowserProfiles',
+  'GET /api/browser/profiles/{id}': 'getBrowserProfile',
+  'DELETE /api/browser/profiles/{id}': 'deleteBrowserProfile',
   'GET /api/snapshots': 'listSnapshots',
   'GET /api/snapshots/{id}': 'getSnapshot',
   'GET /api/snapshots/{id}/html': 'getSnapshotHtml',
@@ -100,7 +113,7 @@ describe('OpenAPI coverage', () => {
         operations.push(`${method.toUpperCase()} ${pathName}`);
       }
     }
-    expect(operations.length).toBe(52);
+    expect(operations.length).toBe(65);
     const clientShape = client as unknown as Record<string, unknown>;
     for (const operation of operations) {
       const methodName = METHOD_FOR_OPERATION[operation];
@@ -110,6 +123,6 @@ describe('OpenAPI coverage', () => {
       );
     }
     // And the mapping itself carries no stale entries.
-    expect(Object.keys(METHOD_FOR_OPERATION).length).toBe(52);
+    expect(Object.keys(METHOD_FOR_OPERATION).length).toBe(65);
   });
 });

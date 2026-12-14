@@ -11,30 +11,43 @@ import { ExtractService } from './extract/service.js';
 import { RecipeStore } from './extract/recipes.js';
 import { MonitorService } from './monitors/service.js';
 import { MonitorStore } from './monitors/store.js';
-import { callerOf, createAuthMiddleware, SessionStore } from './keys/auth.js';
+import {
+  callerOf,
+  createAuthMiddleware,
+  presentedCredential,
+  sessionIdFrom,
+  SessionStore,
+} from './keys/auth.js';
+import { MetricsRegistry } from './distribution/metrics.js';
+import { prefixMarkdown, targetFromPrefixPath } from './distribution/prefix.js';
 import { ApiKeyStore } from './keys/store.js';
 import { buildOpenApiSpec } from './openapi/spec.js';
 import { registerDiscoveryRoutes } from './routes/discovery.js';
 import { registerConfigRoutes } from './routes/config.js';
 import { registerExtractRoutes } from './routes/extract.js';
 import { registerFileRoutes } from './routes/files.js';
-import { registerJobRoutes } from './routes/jobs.js';
+import { registerBrowserRoutes } from './routes/browser.js';
+import { registerJobRoutes, resumePersistedJobs } from './routes/jobs.js';
+import { BrowserProfileStore } from './render/profiles.js';
 import { registerKeyRoutes } from './routes/keys.js';
 import { registerLlmRoutes } from './routes/llm.js';
 import { registerExportRoutes } from './routes/export.js';
 import { registerMonitorRoutes } from './routes/monitors.js';
 import { registerPickRoutes } from './routes/pick.js';
+import { registerSpeechRoutes } from './routes/speech.js';
 import {
   describeIssues,
   methodNotAllowed,
   rateLimitOrReply,
   requestIdOf,
+  sendError,
   sendTooMany,
   sourceKey,
 } from './routes/shared.js';
 import { browserActionsSchema } from './render/actions.js';
 import { WebhookService } from './webhooks/deliver.js';
 import { ScrapeService } from './scrape/service.js';
+import { pageControlsSchema } from './scrape/options.js';
 import { SearchService } from './search/search.js';
 import { securityHeaders } from './security/headers.js';
 import { ConcurrencyGate, RateLimiter } from './security/inbound.js';
@@ -58,6 +71,9 @@ const scrapeRequest = z
     includeEmbeddings: z.boolean().optional(),
     transcribeMedia: z.boolean().optional(),
     includeHtml: z.boolean().optional(),
+    // Caller page controls and output shaping; the schema lives with
+    // the scrape service so the route and the service cannot drift.
+    ...pageControlsSchema,
   })
   .strict();
 
@@ -95,8 +111,11 @@ export function createApp(config: AppConfig): express.Express {
   const monitorStore = new MonitorStore(path.resolve(config.dataDir));
   const mapService = new MapService(config);
   const searchService = new SearchService(config, service);
-  const jobStore = new JobStore(config.jobTtlMs, config.maxStoredJobs);
+  const jobStore = new JobStore(config.jobTtlMs, config.maxStoredJobs, {
+    ...(config.jobsPersist ? { persistDir: path.resolve(config.dataDir) } : {}),
+  });
   const jobRunner = new JobRunner(config.maxConcurrentJobs, 20);
+  jobRunner.onChange = () => jobStore.touch();
   const webhooks = new WebhookService(config);
   // A finished job with a webhook registered gets one delivery
   // attempt sequence; the record lands on the job itself.
@@ -106,6 +125,7 @@ export function createApp(config: AppConfig): express.Express {
       .deliver(job.webhook, 'job.completed', { job: summarizeJob(job) })
       .then((delivery) => {
         job.deliveries.push(delivery);
+        jobStore.touch();
       })
       .catch((error: unknown) => {
         logEvent('error', 'job_webhook_error', {
@@ -129,6 +149,7 @@ export function createApp(config: AppConfig): express.Express {
   const tiers = createTierLimits(config);
   const keyStore = new ApiKeyStore(path.resolve(config.dataDir));
   const sessions = new SessionStore();
+  const metrics = new MetricsRegistry();
   const authDeps = { config, store: keyStore, sessions, tiers };
 
   app.disable('x-powered-by');
@@ -140,6 +161,7 @@ export function createApp(config: AppConfig): express.Express {
     const startedAt = Date.now();
     const source = sourceKey(request);
     response.on('finish', () => {
+      metrics.record(request.method, request.path, response.statusCode, Date.now() - startedAt);
       if (request.path.startsWith('/api/')) {
         logEvent('info', 'request_completed', {
           requestId,
@@ -224,6 +246,159 @@ export function createApp(config: AppConfig): express.Express {
     methodNotAllowed(request, response, 'GET', ''),
   );
 
+  // The two distribution routes that live outside /api/: Prometheus
+  // metrics and the prefix reading route. The auth middleware guards
+  // /api/ only, so these check credentials themselves with the same
+  // rules: open on an open server, and on a keys-required server an
+  // admin session or a valid key (with the scrape scope for /read/).
+  // A presented key is always verified, never ignored. Metrics reads
+  // are verified but not metered, so a Prometheus scrape does not
+  // spend a key's quota; /read/ is metered like the scrape it runs.
+  const distributionCaller = async (
+    request: Request,
+    response: Response,
+    scope: 'scrape' | null,
+  ): Promise<boolean> => {
+    if (sessions.valid(sessionIdFrom(request))) {
+      response.locals.caller = { keyId: null, scopes: null, viaAdmin: true };
+      return true;
+    }
+    const presented = presentedCredential(request);
+    if (!presented) {
+      if (!config.requireKeys) return true;
+      sendError(
+        response,
+        401,
+        'UNAUTHORIZED',
+        'This server requires an API key. Send your pg- key in the Authorization header as a Bearer token. Keys are created in the dashboard.',
+      );
+      return false;
+    }
+    const outcome = await keyStore.verify(presented);
+    if ('failure' in outcome) {
+      sendError(
+        response,
+        401,
+        'UNAUTHORIZED',
+        'That API key was not accepted. Check the key and try again, or create a new one in the dashboard.',
+      );
+      return false;
+    }
+    const { record } = outcome;
+    if (scope && !record.scopes.includes(scope)) {
+      sendError(
+        response,
+        403,
+        'FORBIDDEN',
+        `This key does not carry the ${scope} scope this endpoint needs. Create a key with that scope in the dashboard, or use a key that has it.`,
+      );
+      return false;
+    }
+    if (scope) {
+      const minute = keyStore.checkMinute(record);
+      if (!minute.allowed) {
+        sendTooMany(
+          response,
+          minute.retryAfterSeconds,
+          `This key is past its limit of ${record.rateLimitPerMinute} requests per minute. Wait for the time in the Retry-After header and try again.`,
+        );
+        return false;
+      }
+      if (keyStore.quotaExceeded(record)) {
+        sendTooMany(
+          response,
+          keyStore.quotaRetryAfterSeconds(),
+          `This key has used its monthly quota of ${record.monthlyQuota} requests. The quota resets on the first of next month.`,
+          'QUOTA_EXCEEDED',
+        );
+        return false;
+      }
+      keyStore.recordUse(record);
+    }
+    response.locals.caller = { keyId: record.id, scopes: record.scopes, viaAdmin: false };
+    return true;
+  };
+
+  app.get('/metrics', async (request: Request, response: Response) => {
+    if (!(await distributionCaller(request, response, null))) return;
+    const jobs = jobStore.list();
+    response
+      .status(200)
+      .setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8')
+      .send(
+        metrics.render({
+          jobsStored: jobs.length,
+          jobsRunning: jobs.filter((job) => job.status === 'running').length,
+          jobsQueued: jobs.filter((job) => job.status === 'queued').length,
+        }),
+      );
+  });
+  app.all('/metrics', (request: Request, response: Response) =>
+    methodNotAllowed(request, response, 'GET', ''),
+  );
+
+  // GET /read/<address>: the page as markdown, for tools that can
+  // only fetch a URL. It runs the ordinary scrape pipeline with the
+  // ordinary limits; the answer is markdown text with a short front
+  // matter block, not JSON.
+  app.get('/read/*splat', async (request: Request, response: Response, next: NextFunction) => {
+    try {
+      if (!(await distributionCaller(request, response, 'scrape'))) return;
+      const queryIndex = request.originalUrl.indexOf('?');
+      const target = targetFromPrefixPath(
+        request.path,
+        queryIndex === -1 ? '' : request.originalUrl.slice(queryIndex + 1),
+      );
+      if (!target) {
+        sendError(
+          response,
+          400,
+          'INVALID_URL',
+          'Put the full page address after /read/, for example /read/https://example.com/article. Only http and https addresses are read.',
+        );
+        return;
+      }
+      if (tiers.blocked.exceeded(sourceKey(request))) {
+        sendTooMany(
+          response,
+          tiers.blocked.retryAfterSeconds(sourceKey(request)),
+          'Too many requests from this address tried to fetch blocked addresses. Wait for the time in the Retry-After header and try again.',
+        );
+        return;
+      }
+      if (!rateLimitOrReply(rateLimiter, request, response)) return;
+      if (!gate.tryAcquire()) {
+        response
+          .status(429)
+          .setHeader('Retry-After', '5')
+          .json({
+            error: {
+              code: 'TOO_MANY_CONCURRENT',
+              message: 'The server is busy with other scrapes. Try again in a few seconds.',
+              requestId: requestIdOf(response),
+            },
+          });
+        return;
+      }
+      try {
+        const result = await service.scrape(target, {
+          ownerKeyId: callerOf(response).keyId,
+        });
+        response
+          .status(200)
+          .setHeader('Content-Type', 'text/markdown; charset=utf-8')
+          .send(prefixMarkdown(result));
+      } finally {
+        gate.release();
+      }
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.all('/read/*splat', (request: Request, response: Response) =>
+    methodNotAllowed(request, response, 'GET', 'Put the page address after /read/.'),
+  );
+
   app.post('/api/scrape', async (request: Request, response: Response, next: NextFunction) => {
     const requestId = requestIdOf(response);
     if (!rateLimitOrReply(rateLimiter, request, response)) return;
@@ -284,6 +459,23 @@ export function createApp(config: AppConfig): express.Express {
     limiter: rateLimiter,
     webhooks,
   });
+  registerBrowserRoutes(app, {
+    config,
+    profiles: new BrowserProfileStore(config),
+    limiter: rateLimiter,
+    gate,
+    tiers,
+  });
+  // Jobs a restart left unfinished resume from their saved frontier
+  // or batch position; paused jobs stay paused for their caller.
+  resumePersistedJobs({
+    config,
+    service,
+    store: jobStore,
+    runner: jobRunner,
+    limiter: rateLimiter,
+    webhooks,
+  });
   registerDiscoveryRoutes(app, {
     mapService,
     searchService,
@@ -295,6 +487,7 @@ export function createApp(config: AppConfig): express.Express {
     parseMaxBytes: config.parseMaxBytes,
     limiter: rateLimiter,
     gate,
+    config,
   });
   registerExtractRoutes(app, {
     config,
@@ -315,6 +508,7 @@ export function createApp(config: AppConfig): express.Express {
     gate,
   });
   registerConfigRoutes(app, { config });
+  registerSpeechRoutes(app, { config, limiter: rateLimiter, gate });
   registerPickRoutes(app, { service, limiter: rateLimiter, gate, tiers });
   registerExportRoutes(app, { config, jobStore, snapshots, limiter: rateLimiter });
   registerMonitorRoutes(app, {
@@ -336,7 +530,7 @@ export function createApp(config: AppConfig): express.Express {
       error: {
         code: 'NOT_FOUND',
         message:
-          'That route does not exist. The API endpoints are POST /api/scrape, POST /api/extract, POST /api/compare, POST /api/infer-schema, POST /api/ask, POST /api/entities, POST /api/crawl, POST /api/map, POST /api/batch, POST /api/search, POST /api/parse, POST /api/pick/preview, POST /api/export/quarry, the recipe endpoints under /api/recipes, the monitor and schedule endpoints under /api/monitors and /api/schedules, GET /api/snapshots, the key endpoints under /api/keys, GET /api/config/summary, and GET /api/openapi.json, which describes every route.',
+          'That route does not exist. The API endpoints are POST /api/scrape, POST /api/extract, POST /api/compare, POST /api/infer-schema, POST /api/ask, POST /api/entities, POST /api/crawl, POST /api/map, POST /api/batch, POST /api/search, POST /api/parse, POST /api/speech, POST /api/browser/capture, the browser profile endpoints under /api/browser/profiles, POST /api/pick/preview, POST /api/export/quarry, the recipe endpoints under /api/recipes, the monitor and schedule endpoints under /api/monitors and /api/schedules, GET /api/snapshots, the key endpoints under /api/keys, GET /api/config/summary, GET /read/{address} for a page as markdown, GET /metrics for Prometheus counts, and GET /api/openapi.json, which describes every route.',
         requestId: requestIdOf(response),
       },
     });
@@ -375,7 +569,7 @@ export function createApp(config: AppConfig): express.Express {
       const message = request.path.startsWith('/api/parse')
         ? `The uploaded file is larger than the ${Math.round(config.parseMaxBytes / (1024 * 1024))} MB upload limit. Send a smaller file.`
         : request.path.startsWith('/api/batch')
-          ? 'The request body is larger than 256 KB. A batch holds at most 50 URLs; split the list and send it as two batches.'
+          ? 'The request body is larger than 256 KB. A batch holds at most 500 URLs; split the list and send it as two batches.'
           : request.path.startsWith('/api/scrape')
             ? 'The request body is larger than 32 KB. A scrape request only needs a url field.'
             : 'The request body is larger than the limit for this endpoint. Send a smaller body.';

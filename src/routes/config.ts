@@ -1,5 +1,7 @@
 import type { Express, Request, Response } from 'express';
 import type { AppConfig, LlmSettings } from '../config.js';
+import { visionSettings } from '../parse/vision.js';
+import { configuredProviders } from '../search/providers.js';
 import { methodNotAllowed } from './shared.js';
 
 // The configuration summary the playground's Settings view reads:
@@ -69,6 +71,51 @@ function summarisePlain(settings: LlmSettings | null): ProviderSummary {
   return { configured: true, model: settings.model };
 }
 
+// Search, OCR and speech read parts of their settings from the
+// environment at request time (operator keys, caller keys), so the
+// summary reads the same environment the request paths read. Only
+// provider names and model names leave; whether a caller key would
+// be accepted is a fact about the shape of the setup, not a secret.
+function summariseSearch(): { providers: string[]; defaultProvider: string } {
+  const providers = configuredProviders();
+  return {
+    providers: [...providers, 'bing'],
+    defaultProvider: providers[0] ?? 'bing',
+  };
+}
+
+function summariseOcr(): {
+  configured: boolean;
+  model?: string;
+  callerKeyAccepted: boolean;
+} {
+  const settings = visionSettings();
+  const callerKeyAccepted = Boolean(
+    process.env.PAGEGLEAN_OCR_BASE_URL?.trim() && process.env.PAGEGLEAN_OCR_MODEL?.trim(),
+  );
+  if (!settings) return { configured: false, callerKeyAccepted };
+  return { configured: true, model: settings.model, callerKeyAccepted };
+}
+
+function summariseSpeech(config: AppConfig): {
+  configured: boolean;
+  model?: string;
+  voice?: string;
+  callerKeyAccepted: boolean;
+  maxChars: number;
+} {
+  if (!config.speech) {
+    return { configured: false, callerKeyAccepted: false, maxChars: config.speechMaxChars };
+  }
+  return {
+    configured: true,
+    model: config.speech.model,
+    voice: config.speech.voice,
+    callerKeyAccepted: true,
+    maxChars: config.speechMaxChars,
+  };
+}
+
 export function registerConfigRoutes(app: Express, deps: { config: AppConfig }): void {
   const { config } = deps;
 
@@ -80,6 +127,26 @@ export function registerConfigRoutes(app: Express, deps: { config: AppConfig }):
         llm: await summariseLlm(config),
         embeddings: summarisePlain(config.embeddings),
         transcription: summarisePlain(config.transcription),
+        speech: summariseSpeech(config),
+        ocr: summariseOcr(),
+        search: summariseSearch(),
+        browser: {
+          engine: config.browserEngine,
+          cdpConfigured: config.browserCdpEndpoint !== null,
+          profileEncryption: config.profileEncryptionKey
+            ? 'operator-key'
+            : 'generated-key-file',
+          downloadMaxBytes: config.downloadMaxBytes,
+        },
+        crawl: {
+          maxPages: config.crawlMaxPages,
+          maxDiscovered: config.crawlMaxDiscovered,
+        },
+        jobs: {
+          persist: config.jobsPersist,
+          maxConcurrent: config.maxConcurrentJobs,
+          maxStored: config.maxStoredJobs,
+        },
       });
     } catch (error) {
       next(error);

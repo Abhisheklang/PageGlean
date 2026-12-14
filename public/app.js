@@ -301,7 +301,7 @@
     });
   }
 
-  // The dropdowns written into the page itself: each placeholder
+  // The dropdowns written into the page itself: each shell
   // carries its choices as spans with data-value, which become the
   // component's options here, before anything reads their values.
   for (const root of document.querySelectorAll('.pg-dropdown')) {
@@ -464,6 +464,55 @@
     refreshPlaygroundTools();
   });
   document.getElementById('settings-server').textContent = window.location.origin;
+  document.getElementById('settings-read-example').textContent =
+    window.location.origin + '/read/https://example.com/article';
+
+  // The default scrape preset lives in Settings and is applied to
+  // the Scrape view picker; changing it there for one scrape does
+  // not rewrite the default. The price is the reader's own figure
+  // for the receipt estimate, kept in this tab only.
+  const settingsPreset = document.getElementById('settings-preset');
+  const scrapePreset = document.getElementById('scrape-preset');
+  function storedPreset() {
+    try {
+      const value = localStorage.getItem('pageglean-preset');
+      return ['reader', 'index', 'research', 'agent'].includes(value) ? value : 'none';
+    } catch (error) {
+      return 'none';
+    }
+  }
+  settingsPreset.value = storedPreset();
+  scrapePreset.value = storedPreset();
+  settingsPreset.addEventListener('change', () => {
+    try {
+      localStorage.setItem('pageglean-preset', settingsPreset.value);
+    } catch (error) {
+      // Storage unavailable; the choice lasts for this page.
+    }
+    scrapePreset.value = settingsPreset.value;
+    refreshPlaygroundTools();
+  });
+  const settingsPrice = document.getElementById('settings-price');
+  try {
+    settingsPrice.value = sessionStorage.getItem('pageglean-price-per-1k') || '';
+  } catch (error) {
+    settingsPrice.value = '';
+  }
+  settingsPrice.addEventListener('change', () => {
+    try {
+      if (settingsPrice.value) {
+        sessionStorage.setItem('pageglean-price-per-1k', settingsPrice.value);
+      } else {
+        sessionStorage.removeItem('pageglean-price-per-1k');
+      }
+    } catch (error) {
+      // Session storage unavailable; the price lasts for this page.
+    }
+  });
+  function pricePerThousand() {
+    const value = Number(settingsPrice.value);
+    return settingsPrice.value !== '' && Number.isFinite(value) && value >= 0 ? value : null;
+  }
 
   const settingsAdminTokenInput = document.getElementById('settings-admin-token');
   settingsAdminTokenInput.value = storedAdminToken();
@@ -1102,6 +1151,47 @@
   let lastScrapeResult = null;
   let lastExtractResult = null;
 
+  function selectorLines(id) {
+    return document.getElementById(id).value
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line !== '');
+  }
+
+  // The scrape request the form describes, in one place so the
+  // submit handler and the request code panel send the same body.
+  function scrapeRequestBody(url, actions) {
+    const preset = document.getElementById('scrape-preset').value;
+    const target = selectorLines('scrape-target');
+    const remove = selectorLines('scrape-remove');
+    return {
+      url,
+      includeHtml: true,
+      ...(preset && preset !== 'none' ? { preset } : {}),
+      ...(document.getElementById('scrape-transcribe').checked
+        ? { transcribeMedia: true }
+        : {}),
+      ...(document.getElementById('scrape-citations').checked
+        ? { format: 'citations' }
+        : {}),
+      ...(document.getElementById('scrape-privacy').checked
+        ? { privacyMode: true }
+        : {}),
+      ...(document.getElementById('scrape-embeddings').checked
+        ? { includeEmbeddings: true }
+        : {}),
+      ...(document.getElementById('scrape-screenshot').checked
+        ? { includeScreenshot: true }
+        : {}),
+      ...(document.getElementById('scrape-fit').checked
+        ? { output: { fitMarkdown: true } }
+        : {}),
+      ...(target.length > 0 ? { targetSelectors: target } : {}),
+      ...(remove.length > 0 ? { removeSelectors: remove } : {}),
+      ...(actions ? { actions } : {}),
+    };
+  }
+
   function showResult(result) {
     lastScrapeResult = result;
     output.replaceChildren();
@@ -1127,6 +1217,44 @@
       receiptRow('Quality score', result.quality.score + ' of 100'),
       receiptRow('Links found', String(result.links.length)),
     );
+    const price = pricePerThousand();
+    if (price !== null && result.tokens) {
+      body.append(receiptRow(
+        'Estimated cost at your price',
+        ((result.tokens.markdown / 1000) * price).toFixed(6) +
+          ' (' + price + ' per 1,000 markdown tokens, set in Settings)',
+      ));
+    }
+    if (Array.isArray(result.chunks)) {
+      body.append(receiptRow('Chunks', String(result.chunks.length)));
+    }
+    if (result.output && result.output.format) {
+      body.append(receiptRow('Output format', result.output.format));
+    }
+    if (result.cache) {
+      body.append(receiptRow(
+        'Cache',
+        result.cache.hit ? 'Served from cache' : 'Fetched fresh (' + result.cache.mode + ')',
+      ));
+    }
+    if (result.block) {
+      body.append(receiptRow(
+        'Block detected',
+        result.block.reason + (result.block.vendor ? ' (' + result.block.vendor + ')' : ''),
+      ));
+    }
+    if (Array.isArray(result.attempts) && result.attempts.length > 0) {
+      body.append(receiptRow('Fetch attempts', String(result.attempts.length)));
+    }
+    if (Array.isArray(result.networkLog)) {
+      body.append(receiptRow('Network log entries', String(result.networkLog.length)));
+    }
+    if (result.embeddings && Array.isArray(result.embeddings.chunks)) {
+      body.append(receiptRow(
+        'Embeddings',
+        result.embeddings.chunks.length + ' vectors (' + result.embeddings.model + ')',
+      ));
+    }
     table.append(body);
     section.append(table);
 
@@ -1165,6 +1293,22 @@
     actionsRow.append(copyButton, downloadButton);
     section.append(actionsRow);
 
+    if (Array.isArray(result.sources) && result.sources.length > 0) {
+      const box = el('div');
+      box.className = 'warnings';
+      box.append(el('h3', 'Sources'));
+      for (const source of result.sources) {
+        box.append(el('p', '[' + source.index + '] ' + (source.title || source.url) + ' - ' + source.url));
+      }
+      section.append(box);
+    }
+    if (result.screenshot) {
+      const shot = document.createElement('img');
+      shot.className = 'result-screenshot';
+      shot.alt = 'Screenshot of the rendered page';
+      shot.src = 'data:image/png;base64,' + result.screenshot;
+      section.append(shot);
+    }
     const pre = el('pre', result.markdown || '(no content extracted)');
     pre.className = 'markdown';
     if (typeof result.html === 'string') {
@@ -1186,13 +1330,31 @@
     } else {
       section.append(pre);
     }
+    if (typeof result.fitMarkdown === 'string' && result.fitMarkdown !== '') {
+      section.append(el('h3', 'Fit markdown'));
+      const fitPre = el('pre', result.fitMarkdown);
+      fitPre.className = 'markdown';
+      section.append(fitPre);
+    }
+    if (Array.isArray(result.chunks) && result.chunks.length > 0) {
+      section.append(el('h3', 'Chunks'));
+      for (const chunk of result.chunks) {
+        const head = (chunk.headingPath || []).join(' / ');
+        section.append(el('p', 'Chunk ' + (chunk.index + 1) +
+          (head ? ' (' + head + ')' : '') +
+          ', about ' + chunk.tokenEstimate + ' tokens'));
+        const chunkPre = el('pre', chunk.text || '');
+        chunkPre.className = 'markdown';
+        section.append(chunkPre);
+      }
+    }
     output.append(section);
   }
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const url = input.value.trim();
-    if (!url) { status.textContent = 'Enter a web page address first.'; input.focus(); return; }
+    if (!url) return;
     const actions = readActionRows();
     if (actions === null) {
       status.textContent = 'Fix the browser actions first.';
@@ -1202,14 +1364,7 @@
     status.textContent = 'Fetching and cleaning the page...';
     output.replaceChildren();
     try {
-      const { ok, data } = await postJson('/api/scrape', {
-        url,
-        includeHtml: true,
-        ...(document.getElementById('scrape-transcribe').checked
-          ? { transcribeMedia: true }
-          : {}),
-        ...(actions ? { actions } : {}),
-      });
+      const { ok, data } = await postJson('/api/scrape', scrapeRequestBody(url, actions));
       if (!ok) {
         if (!authPromptTook(data)) {
           showError(output, data.error ? data.error.code : 'ERROR', data.error ? data.error.message : 'The scrape failed.');
@@ -1416,13 +1571,20 @@
   crawlForm.addEventListener('submit', (event) => {
     event.preventDefault();
     const url = document.getElementById('crawl-url-input').value.trim();
-    if (!url) { document.getElementById('crawl-status').textContent = 'Enter a site address first.'; return; }
+    if (!url) return;
     recordRecent(url, 'crawl');
+    const goal = document.getElementById('crawl-goal').value.trim();
+    const budgetTokens = Number(document.getElementById('crawl-budget-tokens').value);
     runJob('crawl', {
       url,
       maxPages: Number(document.getElementById('crawl-max-pages').value) || 10,
       maxDepth: Number(document.getElementById('crawl-max-depth').value) || 0,
       allowExternalLinks: document.getElementById('crawl-external').checked,
+      ...(goal ? { goal } : {}),
+      ...(document.getElementById('crawl-autotag').checked ? { autoTag: true } : {}),
+      ...(Number.isFinite(budgetTokens) && budgetTokens > 0
+        ? { budget: { maxTokens: Math.floor(budgetTokens) } }
+        : {}),
     }, {
       button: document.getElementById('crawl-submit'),
       status: document.getElementById('crawl-status'),
@@ -1454,7 +1616,7 @@
     const mapStatus = document.getElementById('map-status');
     const mapOutput = document.getElementById('map-output');
     const url = document.getElementById('map-url-input').value.trim();
-    if (!url) { mapStatus.textContent = 'Enter a site address first.'; return; }
+    if (!url) return;
     mapButton.disabled = true;
     mapStatus.textContent = 'Reading the sitemap and walking the site...';
     mapOutput.replaceChildren();
@@ -1559,7 +1721,7 @@
     const extractStatus = document.getElementById('extract-status');
     const extractOutput = document.getElementById('extract-output');
     const url = document.getElementById('extract-url-input').value.trim();
-    if (!url) { extractStatus.textContent = 'Enter a web page address first.'; return; }
+    if (!url) return;
     const fieldLines = document.getElementById('extract-fields-input').value
       .split('\n')
       .map((line) => line.trim())
@@ -1602,9 +1764,20 @@
       }
       extractStatus.textContent = 'Reading the page and extracting the fields...';
       const model = effectiveModel();
+      const extractOptions = {
+        ...(document.getElementById('extract-verify').checked
+          ? { verifyVisually: true }
+          : {}),
+        ...(document.getElementById('extract-citations').checked
+          ? { format: 'citations' }
+          : {}),
+        ...(document.getElementById('extract-embeddings').checked
+          ? { includeEmbeddings: true }
+          : {}),
+      };
       const { ok, data } = await postJson('/api/extract', fieldsMode
-        ? { url, fields: fieldLines, ...(model ? { model } : {}) }
-        : { url, schema });
+        ? { url, fields: fieldLines, ...(model ? { model } : {}), ...extractOptions }
+        : { url, schema, ...extractOptions });
       if (!ok) {
         if (!authPromptTook(data)) {
           showError(extractOutput, data.error ? data.error.code : 'ERROR', data.error ? data.error.message : 'The extraction failed.');
@@ -2160,8 +2333,8 @@
   updateSnippet();
 
   const stateTextIds = {
-    scrape: ['url-input'],
-    crawl: ['crawl-url-input', 'crawl-max-pages', 'crawl-max-depth'],
+    scrape: ['url-input', 'scrape-target', 'scrape-remove'],
+    crawl: ['crawl-url-input', 'crawl-max-pages', 'crawl-max-depth', 'crawl-goal', 'crawl-budget-tokens'],
     map: ['map-url-input', 'map-limit'],
     batch: ['batch-urls-input'],
     extract: ['extract-url-input', 'extract-schema-input', 'extract-fields-input'],
@@ -2191,14 +2364,7 @@
       return {
         method: 'POST',
         path: '/api/scrape',
-        body: {
-          url: controlValue('url-input').trim(),
-          includeHtml: true,
-          ...(document.getElementById('scrape-transcribe').checked
-            ? { transcribeMedia: true }
-            : {}),
-          ...(actions ? { actions } : {}),
-        },
+        body: scrapeRequestBody(controlValue('url-input').trim(), actions),
       };
     }
     if (view === 'crawl') {
@@ -2210,6 +2376,13 @@
           maxPages: numberValue('crawl-max-pages', 10),
           maxDepth: numberValue('crawl-max-depth', 2),
           allowExternalLinks: document.getElementById('crawl-external').checked,
+          ...(controlValue('crawl-goal').trim()
+            ? { goal: controlValue('crawl-goal').trim() }
+            : {}),
+          ...(document.getElementById('crawl-autotag').checked ? { autoTag: true } : {}),
+          ...(numberValue('crawl-budget-tokens', 0) > 0
+            ? { budget: { maxTokens: Math.floor(numberValue('crawl-budget-tokens', 0)) } }
+            : {}),
         },
       };
     }
@@ -2394,9 +2567,16 @@
     const view = currentView();
     const values = {};
     for (const id of stateTextIds[view] || []) values[id] = controlValue(id);
-    if (view === 'crawl') values['crawl-external'] = document.getElementById('crawl-external').checked;
+    if (view === 'crawl') {
+      values['crawl-external'] = document.getElementById('crawl-external').checked;
+      values['crawl-autotag'] = document.getElementById('crawl-autotag').checked;
+    }
     if (view === 'scrape') {
-      values['scrape-transcribe'] = document.getElementById('scrape-transcribe').checked;
+      values['scrape-preset'] = document.getElementById('scrape-preset').value;
+      for (const id of ['scrape-transcribe', 'scrape-citations', 'scrape-privacy',
+        'scrape-embeddings', 'scrape-screenshot', 'scrape-fit']) {
+        values[id] = document.getElementById(id).checked;
+      }
       values.actions = JSON.stringify(readActionRows(true) || []);
     }
     if (view === 'keys') {
@@ -2522,12 +2702,23 @@
       for (const id of stateTextIds[state.tab] || []) {
         if (typeof state.values[id] === 'string') document.getElementById(id).value = state.values[id];
       }
-      if (state.tab === 'crawl' && typeof state.values['crawl-external'] === 'boolean') {
-        document.getElementById('crawl-external').checked = state.values['crawl-external'];
+      if (state.tab === 'crawl') {
+        if (typeof state.values['crawl-external'] === 'boolean') {
+          document.getElementById('crawl-external').checked = state.values['crawl-external'];
+        }
+        if (typeof state.values['crawl-autotag'] === 'boolean') {
+          document.getElementById('crawl-autotag').checked = state.values['crawl-autotag'];
+        }
       }
       if (state.tab === 'scrape') {
-        if (typeof state.values['scrape-transcribe'] === 'boolean') {
-          document.getElementById('scrape-transcribe').checked = state.values['scrape-transcribe'];
+        if (typeof state.values['scrape-preset'] === 'string') {
+          document.getElementById('scrape-preset').value = state.values['scrape-preset'];
+        }
+        for (const id of ['scrape-transcribe', 'scrape-citations', 'scrape-privacy',
+          'scrape-embeddings', 'scrape-screenshot', 'scrape-fit']) {
+          if (typeof state.values[id] === 'boolean') {
+            document.getElementById(id).checked = state.values[id];
+          }
         }
         if (typeof state.values.actions === 'string') {
           try {
@@ -2921,7 +3112,7 @@
     const status = document.getElementById('monitors-status');
     const url = document.getElementById('monitor-url-input').value.trim();
     const minutes = Number(document.getElementById('monitor-interval-input').value) || 60;
-    if (!url) { status.textContent = 'Enter a page address first.'; return; }
+    if (!url) return;
     const { ok, data } = await postJson('/api/monitors', { url, intervalMs: minutes * 60000 });
     if (!ok) {
       if (!authPromptTook(data)) {

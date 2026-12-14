@@ -1,9 +1,12 @@
+import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { Agent, ProxyAgent, buildConnector, fetch as undiciFetch } from 'undici';
 import type { LookupAddress } from 'node:dns';
 import type { AppConfig } from '../config.js';
 import { ScrapeError } from '../guard/errors.js';
 import { validateUrl } from '../guard/checkUrl.js';
+import { isBlockedAddress } from '../guard/ipRules.js';
+import { cookieHeaderFor, type CookieInput } from '../scrape/options.js';
 
 export interface FetchedPage {
   status: number;
@@ -17,7 +20,40 @@ export interface FetchedBytes {
   finalUrl: string;
   contentType: string;
   bytes: Buffer;
+  // A small allowlisted slice of the response headers, lower-cased:
+  // enough for block detection, retry timing and cache freshness.
+  // Set-Cookie and anything credential-shaped never leaves the fetcher.
+  headers: Record<string, string>;
+  etag?: string;
+  lastModified?: string;
 }
+
+// Per-request caller controls for one guarded fetch. Headers arrive
+// already allowlisted by scrape/options; cookies arrive scoped and
+// are re-filtered per hop, so a redirect to another host drops them.
+export interface FetchControls {
+  headers?: Record<string, string>;
+  cookies?: Required<CookieInput>[];
+  userAgent?: string;
+  referer?: string;
+  locale?: string;
+  // One caller-supplied proxy for this fetch, credentials included.
+  // It is used for the connection and never logged or returned.
+  proxy?: string;
+  conditional?: { etag?: string; lastModified?: string };
+}
+
+const KEPT_RESPONSE_HEADERS = [
+  'content-type',
+  'etag',
+  'last-modified',
+  'retry-after',
+  'cf-mitigated',
+  'www-authenticate',
+  'server',
+  'cache-control',
+  'expires',
+];
 
 // One entry per validation a fetch performs, reported to an optional
 // trace callback: the URL about to be fetched, which redirect hop it
@@ -101,7 +137,16 @@ function hopDispatcher(
   url: URL,
   addresses: string[],
   env: NodeJS.ProcessEnv,
+  proxyOverride?: string,
 ): { dispatcher: Agent | ProxyAgent | undefined; close: () => Promise<void> } {
+  if (proxyOverride) {
+    let agent = proxyAgentCache.get(proxyOverride);
+    if (!agent) {
+      agent = new ProxyAgent(proxyOverride);
+      proxyAgentCache.set(proxyOverride, agent);
+    }
+    return { dispatcher: agent, close: async () => undefined };
+  }
   const proxy = dispatcherFor(url, env);
   if (proxy) return { dispatcher: proxy, close: async () => undefined };
   if (addresses.length === 0) return { dispatcher: undefined, close: async () => undefined };
@@ -112,6 +157,49 @@ function hopDispatcher(
       await binding.close().catch(() => undefined);
     },
   };
+}
+
+// A caller-supplied proxy is a destination the server connects to, so
+// it goes through the same address policy as a page: internal names
+// and non-public addresses are refused unless the operator allowed
+// private addresses. The proxy then resolves the target name itself,
+// as any proxy does; the target URL is still validated hop by hop
+// before the request is handed over. Credentials in the proxy address
+// stay in memory and in the ProxyAgent, nowhere else.
+export async function validateProxy(proxy: string, config: AppConfig): Promise<void> {
+  let url: URL;
+  try {
+    url = new URL(proxy);
+  } catch {
+    throw new ScrapeError('INVALID_REQUEST', 'A proxy value does not parse as a URL.');
+  }
+  if (config.allowPrivateAddresses) return;
+  const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  const internal =
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.home.arpa') ||
+    host === 'metadata.google.internal';
+  let addresses: string[];
+  if (isIP(host)) {
+    addresses = [host];
+  } else if (internal || !host.includes('.')) {
+    addresses = [];
+  } else {
+    try {
+      addresses = (await lookup(host, { all: true, verbatim: true })).map((a) => a.address);
+    } catch {
+      throw new ScrapeError('FETCH_FAILED', 'A caller-supplied proxy host could not be resolved, so it was not used.', 502);
+    }
+  }
+  const policy = { allowBenchmarkRange: config.allowBenchmarkRange };
+  if (addresses.length === 0 || addresses.some((a) => isBlockedAddress(a, policy))) {
+    throw new ScrapeError(
+      'BLOCKED_ADDRESS',
+      'A caller-supplied proxy points at a private or reserved network address, so it was not used. PageGlean connects to public proxy addresses only.',
+    );
+  }
 }
 
 export interface GuardedPostResult {
@@ -230,9 +318,12 @@ export async function fetchGuardedBytes(
   config: AppConfig,
   env: NodeJS.ProcessEnv = process.env,
   trace?: FetchTrace,
+  controls: FetchControls = {},
 ): Promise<FetchedBytes> {
+  if (controls.proxy) await validateProxy(controls.proxy, config);
   const deadline = Date.now() + config.fetchTimeoutMs;
   let current = rawUrl;
+  let firstHost: string | null = null;
 
   for (let hop = 0; hop <= config.maxRedirects; hop++) {
     let validated;
@@ -255,7 +346,8 @@ export async function fetchGuardedBytes(
     // address binding cannot apply to that hop; the guard has validated
     // the addresses the local resolver returned for the name. Direct
     // connections always bind to the validated set.
-    const { dispatcher, close } = hopDispatcher(url, addresses, env);
+    if (firstHost === null) firstHost = url.hostname.toLowerCase();
+    const { dispatcher, close } = hopDispatcher(url, addresses, env, controls.proxy);
 
     try {
       const remaining = deadline - Date.now();
@@ -264,16 +356,34 @@ export async function fetchGuardedBytes(
 
       let response: Response;
       try {
+        // Caller headers travel only to the host the caller named:
+        // a redirect elsewhere keeps the plain negotiation headers
+        // and drops custom ones, cookies are re-scoped per hop, and
+        // the referer and cache validators ride the first hop only.
+        const sameHost = url.hostname.toLowerCase() === firstHost;
+        const requestHeaders: Record<string, string> = {
+          'user-agent': controls.userAgent ?? config.userAgent,
+          accept: 'text/html, application/xhtml+xml, text/plain;q=0.9, */*;q=0.5',
+          'accept-language': controls.locale ?? 'en',
+        };
+        if (sameHost && controls.headers) Object.assign(requestHeaders, controls.headers);
+        if (controls.cookies && controls.cookies.length > 0) {
+          const cookie = cookieHeaderFor(controls.cookies, url);
+          if (cookie) requestHeaders.cookie = cookie;
+        }
+        if (hop === 0 && controls.referer) requestHeaders.referer = controls.referer;
+        if (hop === 0 && controls.conditional?.etag) {
+          requestHeaders['if-none-match'] = controls.conditional.etag;
+        }
+        if (hop === 0 && controls.conditional?.lastModified) {
+          requestHeaders['if-modified-since'] = controls.conditional.lastModified;
+        }
         response = await undiciFetch(url, {
           method: 'GET',
           redirect: 'manual',
           signal,
           dispatcher,
-          headers: {
-            'user-agent': config.userAgent,
-            accept: 'text/html, application/xhtml+xml, text/plain;q=0.9, */*;q=0.5',
-            'accept-language': 'en',
-          },
+          headers: requestHeaders,
         });
       } catch {
         throw signal.aborted ? timeoutError(config) : fetchError(url);
@@ -318,11 +428,21 @@ export async function fetchGuardedBytes(
         throw signal.aborted ? timeoutError(config) : fetchError(url);
       }
 
+      const keptHeaders: Record<string, string> = {};
+      for (const name of KEPT_RESPONSE_HEADERS) {
+        const value = response.headers.get(name);
+        if (value) keptHeaders[name] = value;
+      }
       return {
         status: response.status,
         finalUrl: url.toString(),
         contentType: response.headers.get('content-type') ?? '',
         bytes,
+        headers: keptHeaders,
+        ...(keptHeaders.etag ? { etag: keptHeaders.etag } : {}),
+        ...(keptHeaders['last-modified']
+          ? { lastModified: keptHeaders['last-modified'] }
+          : {}),
       };
     } finally {
       await close();
@@ -340,8 +460,9 @@ export async function fetchGuarded(
   config: AppConfig,
   env: NodeJS.ProcessEnv = process.env,
   trace?: FetchTrace,
+  controls: FetchControls = {},
 ): Promise<FetchedPage> {
-  const fetched = await fetchGuardedBytes(rawUrl, config, env, trace);
+  const fetched = await fetchGuardedBytes(rawUrl, config, env, trace, controls);
   return {
     status: fetched.status,
     finalUrl: fetched.finalUrl,

@@ -63,7 +63,7 @@ export const OPERATIONS: Operation[] = [
   {
     method: 'post',
     path: '/api/scrape',
-    summary: 'Scrape one page into clean markdown.',
+    summary: 'Scrape one page, or one file at a URL, into clean markdown.',
     scope: 'scrape',
     request: jsonBody(
       objectSchema(
@@ -88,11 +88,96 @@ export const OPERATIONS: Operation[] = [
             description:
               'Include the raw HTML in the result as html, cut at 1,000,000 characters with htmlTruncated set when cut.',
           },
+          headers: {
+            type: 'object',
+            additionalProperties: { type: 'string' },
+            description: 'Caller headers from the server allowlist (accept, accept-language, x- prefixed and a few more). Credential, host and proxy headers are refused.',
+          },
+          cookies: {
+            type: 'array',
+            maxItems: 32,
+            items: objectSchema(
+              {
+                name: { type: 'string' },
+                value: { type: 'string' },
+                domain: { type: 'string' },
+                path: { type: 'string' },
+              },
+              ['name', 'value'],
+            ),
+            description: 'Cookies scoped to the target host and path.',
+          },
+          userAgent: { type: 'string', maxLength: 512 },
+          referer: { type: 'string', maxLength: 4096 },
+          targetSelectors: { type: 'array', items: { type: 'string' }, description: 'Keep only these CSS selectors.' },
+          removeSelectors: { type: 'array', items: { type: 'string' }, description: 'Remove these CSS selectors.' },
+          excludedTags: { type: 'array', items: { type: 'string' }, maxItems: 32 },
+          waitFor: objectSchema({
+            selector: { type: 'string' },
+            text: { type: 'string' },
+            timeoutMs: { type: 'integer', minimum: 0, maximum: 30000 },
+          }),
+          viewport: objectSchema(
+            {
+              width: { type: 'integer', minimum: 200, maximum: 3840 },
+              height: { type: 'integer', minimum: 200, maximum: 3840 },
+              deviceScaleFactor: { type: 'number', minimum: 0.5, maximum: 4 },
+              isMobile: { type: 'boolean' },
+            },
+            ['width', 'height'],
+          ),
+          locale: { type: 'string', maxLength: 35 },
+          timezoneId: { type: 'string', maxLength: 64 },
+          script: objectSchema(
+            {
+              code: { type: 'string', description: 'JavaScript to run in the rendered page. Needs allowScriptInjection on the same request.' },
+              timeoutMs: { type: 'integer' },
+            },
+            ['code'],
+          ),
+          allowScriptInjection: { type: 'boolean' },
+          includeIframes: { type: 'boolean' },
+          includeShadowDom: { type: 'boolean' },
+          preset: { type: 'string', enum: ['reader', 'index', 'research', 'agent'] },
+          output: objectSchema({
+            format: { type: 'string', enum: ['markdown', 'citations', 'frontmatter', 'plain', 'csv', 'xml', 'warc'] },
+            fitMarkdown: { type: 'boolean' },
+            chunking: { description: 'True, or an object with maxChars, maxTokens, overlapChars, overlapTokens and strategy (heading, structured or fixed).' },
+            tokenBudget: objectSchema(
+              { maxTokens: { type: 'integer', minimum: 1 }, mode: { type: 'string', enum: ['truncate', 'reject'] } },
+              ['maxTokens'],
+            ),
+            retention: objectSchema({
+              links: { type: 'string', enum: ['keep', 'text', 'remove'] },
+              images: { type: 'string', enum: ['keep', 'alt', 'remove'] },
+            }),
+            markdownStyle: { type: 'object', additionalProperties: true },
+          }),
+          retry: objectSchema({
+            maxAttempts: { type: 'integer', minimum: 1, maximum: 5 },
+            baseDelayMs: { type: 'integer' },
+            maxDelayMs: { type: 'integer' },
+            retryOnStatus: { type: 'array', items: { type: 'integer' } },
+            retryOnBlock: { type: 'boolean' },
+          }),
+          proxies: { type: 'array', items: { type: 'string' }, maxItems: 5, description: 'Caller proxy addresses, rotated one per attempt. Never reported back.' },
+          captchaHook: objectSchema(
+            {
+              webhookUrl: urlField,
+              callerKey: { type: 'string', description: 'Sent as a bearer token to webhookUrl when a CAPTCHA block is detected. PageGlean does not solve CAPTCHAs.' },
+            },
+            ['webhookUrl'],
+          ),
+          cache: objectSchema({
+            mode: { type: 'string', enum: ['default', 'bypass', 'serve', 'freshness'] },
+            maxAgeSeconds: { type: 'integer', minimum: 0 },
+          }),
         },
         ['url'],
       ),
     ),
-    response: 'The scrape result: markdown, metadata, quality score, token receipt and warnings.',
+    response:
+      'The scrape result: markdown, metadata, quality score, token receipt and warnings. When the address serves a file (PDF, DOCX, XLSX, CSV, XML, JSON or an image) the file is read by the parse pipeline and the result carries a file block naming its format, filename, page count, structured data where the format has one, and the OCR or caption model when a provider read it.',
   },
   {
     method: 'post',
@@ -104,7 +189,10 @@ export const OPERATIONS: Operation[] = [
         {
           url: urlField,
           snapshotId: { type: 'string' },
-          schema: { description: 'The extraction schema: field names and types.' },
+          html: { type: 'string', description: 'Raw HTML the caller already holds, extracted without a fetch. Exactly one of url, snapshotId and html.' },
+          baseUrl: urlField,
+          schema: { description: 'The extraction schema: field names and types. A field may carry one locator (selector, xpath, regex or collect) instead of label matching.' },
+          example: { description: 'One example record in the shape wanted back; a schema is read off its values. An alternative to schema and fields.' },
           fields: {
             type: 'array',
             items: { type: 'string', maxLength: 300 },
@@ -115,16 +203,23 @@ export const OPERATIONS: Operation[] = [
           verifyVisually: { type: 'boolean' },
           format: { type: 'string', enum: ['citations'] },
           includeEmbeddings: { type: 'boolean' },
+          mode: {
+            type: 'string',
+            enum: ['deterministic', 'llm-filled'],
+            description: 'deterministic (the default) never calls a model for values. llm-filled asks the configured model to fill only the fields the deterministic engine left missing; those values are marked llm-filled in fieldSources. Without a configured provider it answers 501.',
+          },
+          llmApiKey: { type: 'string', maxLength: 500, description: 'A caller key for llm-filled mode, sent only to the operator configured endpoint.' },
+          collectContacts: { type: 'boolean', description: 'Also collect the emails, phones, social links and addresses the page itself publishes, as a contacts block.' },
           model: {
             type: 'string',
             maxLength: 200,
             description:
-              'The model the configured provider endpoint should use to build the schema from the plain-language fields. Only with fields. The response records the model that served as modelUsed.',
+              'The model the configured provider endpoint should use to build the schema from the plain-language fields, or to fill missing fields in llm-filled mode. The response records the model that served as modelUsed.',
           },
         },
         [],
       ),
-      'Send exactly one of url and snapshotId, and either a schema or plain-language fields.',
+      'Send exactly one of url, snapshotId and html, and one of schema, plain-language fields or an example record.',
     ),
     response: 'The extracted data, where each field came from, and the fields not found.',
   },
@@ -209,10 +304,14 @@ export const OPERATIONS: Operation[] = [
         {
           urls: { type: 'array', items: urlField, minItems: 2, maxItems: 10 },
           schema: { description: 'The extraction schema: field names and types.' },
+          example: { description: 'One example record in the shape wanted back, as an alternative to schema.' },
           verifyVisually: { type: 'boolean' },
           format: { type: 'string', enum: ['citations'] },
+          mode: { type: 'string', enum: ['deterministic', 'llm-filled'] },
+          llmApiKey: { type: 'string', maxLength: 500 },
+          collectContacts: { type: 'boolean' },
         },
-        ['urls', 'schema'],
+        ['urls'],
       ),
     ),
     response: 'One column per page and one row per field.',
@@ -226,13 +325,52 @@ export const OPERATIONS: Operation[] = [
       objectSchema(
         {
           url: urlField,
-          maxPages: { type: 'integer', minimum: 1, maximum: 100, default: 10 },
-          maxDepth: { type: 'integer', minimum: 0, maximum: 5, default: 2 },
+          maxPages: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 100000,
+            default: 10,
+            description:
+              'Capped by the operator setting PAGEGLEAN_CRAWL_MAX_PAGES (default 1000).',
+          },
+          maxDepth: { type: 'integer', minimum: 0, maximum: 10, default: 2 },
           includePatterns: { type: 'array', items: { type: 'string' }, maxItems: 10 },
           excludePatterns: { type: 'array', items: { type: 'string' }, maxItems: 10 },
           allowExternalLinks: { type: 'boolean', default: false },
           goal: { type: 'string', maxLength: 300 },
           stopWhenScoreBelow: { type: 'number', minimum: 0, maximum: 1 },
+          strategy: {
+            type: 'string',
+            enum: ['bfs', 'dfs', 'best-first', 'adaptive'],
+            description:
+              'Frontier order. Defaults to best-first with a goal, bfs without. Adaptive needs a goal.',
+          },
+          concurrency: { type: 'integer', minimum: 1, maximum: 32, default: 1 },
+          perDomainConcurrency: { type: 'integer', minimum: 1, maximum: 32, default: 1 },
+          crawlDelayMs: {
+            type: 'integer',
+            minimum: 0,
+            maximum: 60000,
+            description:
+              'Least time between page starts on one domain. A larger robots.txt crawl-delay wins, up to one minute.',
+          },
+          pathBudgets: {
+            type: 'array',
+            maxItems: 20,
+            items: objectSchema(
+              {
+                pattern: { type: 'string' },
+                maxPages: { type: 'integer', minimum: 0 },
+              },
+              ['pattern', 'maxPages'],
+            ),
+          },
+          allowSubdomains: { type: 'boolean', default: false },
+          allowedDomains: { type: 'array', items: { type: 'string' }, maxItems: 20 },
+          useSitemap: { type: 'boolean', default: true },
+          sitemapOnly: { type: 'boolean', default: false },
+          seedFromCommonPaths: { type: 'boolean', default: false },
+          maxDiscovered: { type: 'integer', minimum: 1, maximum: 1000000 },
           autoTag: {
             type: 'boolean',
             default: false,
@@ -256,7 +394,7 @@ export const OPERATIONS: Operation[] = [
     request: jsonBody(
       objectSchema(
         {
-          urls: { type: 'array', items: urlField, minItems: 1, maxItems: 50 },
+          urls: { type: 'array', items: urlField, minItems: 1, maxItems: 500 },
           budget: budgetSchema,
           webhook: webhookSchema,
         },
@@ -269,51 +407,95 @@ export const OPERATIONS: Operation[] = [
   {
     method: 'post',
     path: '/api/map',
-    summary: "List a site's URLs from its sitemap and a link walk, without scraping them.",
+    summary:
+      "List a site's URLs from its sitemap, robots-declared sitemaps and a link walk, with opt-in common-path probing, feeds and certificate transparency, without scraping them.",
     scope: 'map',
     request: jsonBody(
       objectSchema(
         {
           url: urlField,
-          limit: { type: 'integer', minimum: 1, maximum: 5000, default: 1000 },
+          limit: { type: 'integer', minimum: 1, maximum: 10000, default: 1000 },
+          sources: objectSchema({
+            sitemap: { type: 'boolean', default: true },
+            robots: { type: 'boolean', default: true },
+            walk: { type: 'boolean', default: true },
+            commonPaths: { type: 'boolean', default: false },
+            feeds: { type: 'boolean', default: false },
+            certificateTransparency: { type: 'boolean', default: false },
+          }),
+          maxDepth: { type: 'integer', minimum: 0, maximum: 5 },
+          maxWalkPages: { type: 'integer', minimum: 1, maximum: 1000 },
+          includeSubdomains: { type: 'boolean', default: false },
         },
         ['url'],
       ),
     ),
-    response: 'The URLs found and how many came from the sitemap and from the walk.',
+    response:
+      'The URLs found, how many came from each source, and the subdomains found.',
   },
   {
     method: 'post',
     path: '/api/search',
-    summary: 'Search the web and return the full scraped content of the results.',
+    summary: 'Search the web and return the hits with their pages scraped to markdown.',
     scope: 'search',
     request: jsonBody(
       objectSchema(
         {
           query: { type: 'string', minLength: 1, maxLength: 300 },
-          limit: { type: 'integer', minimum: 1, maximum: 10, default: 5 },
+          limit: { type: 'integer', minimum: 1, maximum: 50, default: 5, description: 'At most 10 when full page content is returned; up to 50 with snippetOnly.' },
+          provider: { type: 'string', enum: ['auto', 'bing', 'brave', 'tavily', 'exa'], description: 'auto takes the first operator-configured provider key (PAGEGLEAN_BRAVE_API_KEY, PAGEGLEAN_TAVILY_API_KEY, PAGEGLEAN_EXA_API_KEY), else the public Bing results page. A named provider with no key is a plain error, never a silent fall back.' },
+          apiKey: { type: 'string', maxLength: 500, description: 'A caller key for the named provider, for this request only, sent only to that provider.' },
+          mode: { type: 'string', enum: ['web', 'news', 'images'] },
+          site: { type: 'string', description: 'Restrict results to this host.' },
+          excludeSites: { type: 'array', items: { type: 'string' }, maxItems: 20 },
+          language: { type: 'string', description: 'Language code like en or pt-BR.' },
+          country: { type: 'string', description: 'Two-letter country code like US or DE.' },
+          dateFrom: { type: 'string', description: 'Earliest result date, like 2026-01-31.' },
+          dateTo: { type: 'string', description: 'Latest result date, like 2026-01-31.' },
+          freshness: { type: 'string', enum: ['day', 'week', 'month', 'year'] },
+          snippetOnly: { type: 'boolean', description: 'Return hits with snippets and favicons only, without scraping each result page.' },
+          includeFavicons: { type: 'boolean' },
         },
         ['query'],
       ),
     ),
-    response: 'The search results, each with its scraped markdown.',
+    response:
+      'The provider and mode that answered, the hits (url, title, snippet, favicon, and image fields in images mode), the scraped results unless snippetOnly was set, and any hits that could not be scraped, with the reason.',
   },
   {
     method: 'post',
     path: '/api/parse',
-    summary: 'Parse an uploaded PDF, HTML or plain text file into markdown.',
+    summary: 'Parse an uploaded file, a remote file URL, or raw HTML into markdown.',
     scope: 'parse',
     request: {
       required: true,
       description:
-        'The file bytes as the request body, with the file Content-Type and an optional X-Filename header. The file is parsed in memory and never stored.',
+        'Either the file bytes as the request body, with the file Content-Type and an optional X-Filename header, or a JSON body: {"url": "..."} parses a remote file fetched through the guarded fetcher, {"html": "...", "baseUrl": "..."} parses raw HTML. Options ride in the JSON body or as query parameters on an upload: pages (like 1,3-5) and perPage for PDFs, ocr and mode (ocr or caption) for scans and images. A caller OCR key travels in the x-ocr-api-key header, with x-ocr-model naming the model. The file is parsed in memory and never stored.',
       content: {
         'application/pdf': { schema: { type: 'string', format: 'binary' } },
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document': { schema: { type: 'string', format: 'binary' } },
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': { schema: { type: 'string', format: 'binary' } },
+        'text/csv': { schema: { type: 'string', format: 'binary' } },
+        'application/xml': { schema: { type: 'string', format: 'binary' } },
+        'application/json': {
+          schema: objectSchema({
+            url: urlField,
+            html: { type: 'string' },
+            baseUrl: urlField,
+            filename: { type: 'string', maxLength: 200 },
+            pages: { type: 'array', items: { type: 'integer', minimum: 1 }, maxItems: 1000 },
+            perPage: { type: 'boolean' },
+            ocr: { type: 'boolean' },
+            mode: { type: 'string', enum: ['ocr', 'caption'] },
+          }),
+        },
         'text/html': { schema: { type: 'string', format: 'binary' } },
         'text/plain': { schema: { type: 'string', format: 'binary' } },
+        'image/png': { schema: { type: 'string', format: 'binary' } },
       },
     },
-    response: 'The parsed markdown and the measurements behind it.',
+    response:
+      'The format, filename, title, markdown and warnings, plus the page count and per-page markdown for PDFs, structured data where the format carries it (CSV rows, the JSON value, the XML tree, workbook sheets), and the vision block naming the OCR or caption model when a provider read the file. A remote file answer also carries url, finalUrl, status and contentType.',
   },
 ];
 
@@ -353,8 +535,113 @@ for (const kind of ['crawl', 'batch'] as const) {
       parameters: [idParameter('id', `The ${kind} job ID.`)],
       response: 'The job summary after the stop was requested.',
     },
+    {
+      method: 'post',
+      path: `/api/${kind}/{id}/pause`,
+      summary: `Ask a ${kind} job to pause between pages, keeping its frontier.`,
+      scope,
+      parameters: [idParameter('id', `The ${kind} job ID.`)],
+      response: 'The job summary after the pause was requested.',
+    },
+    {
+      method: 'post',
+      path: `/api/${kind}/{id}/resume`,
+      summary: `Resume a paused ${kind} job from where it stopped.`,
+      scope,
+      parameters: [idParameter('id', `The ${kind} job ID.`)],
+      response: 'The job summary after the resume.',
+    },
   );
 }
+
+OPERATIONS.push(
+  {
+    method: 'get',
+    path: '/api/crawl/{id}/script',
+    summary: 'Download a standalone scraper script repeating this crawl.',
+    scope: 'crawl',
+    parameters: [idParameter('id', 'The crawl job ID.')],
+    response:
+      'A dependency-free Node script (text/javascript) with the crawl seed, limits, patterns and strategy. No key or webhook secret is included.',
+  },
+  {
+    method: 'post',
+    path: '/api/browser/capture',
+    summary:
+      'Render a page and return browser captures: full-page screenshot, PDF, MHTML, console, network record and downloads.',
+    scope: 'scrape',
+    request: jsonBody(
+      objectSchema(
+        {
+          url: urlField,
+          engine: { type: 'string', enum: ['chromium', 'firefox', 'webkit'] },
+          actions: { type: 'array', items: { type: 'object' }, maxItems: 10 },
+          includeScreenshot: { type: 'boolean' },
+          fullPageScreenshot: { type: 'boolean' },
+          capturePdf: {
+            type: 'boolean',
+            description: 'Chromium only; other engines answer with a warning and no PDF.',
+          },
+          captureMhtml: {
+            type: 'boolean',
+            description: 'Chromium only; other engines answer with a warning and no MHTML.',
+          },
+          captureConsole: { type: 'boolean' },
+          captureNetwork: { type: 'boolean' },
+          captureDownloads: objectSchema({
+            maxBytes: { type: 'integer', minimum: 1 },
+            allowedTypes: { type: 'array', items: { type: 'string' }, maxItems: 30 },
+          }),
+          profileId: { type: 'string' },
+          includeHtml: { type: 'boolean' },
+        },
+        ['url'],
+      ),
+    ),
+    response:
+      'The captures asked for, with warnings naming any the engine could not make or a size cap dropped.',
+  },
+  {
+    method: 'post',
+    path: '/api/browser/profiles',
+    summary: 'Create a persistent browser profile for the calling key.',
+    scope: 'scrape',
+    request: jsonBody(
+      objectSchema(
+        {
+          name: { type: 'string', minLength: 1, maxLength: 80 },
+          engine: { type: 'string', enum: ['chromium', 'firefox', 'webkit'] },
+        },
+        ['name'],
+      ),
+    ),
+    status: 201,
+    response: 'The profile summary, including how its state is encrypted at rest.',
+  },
+  {
+    method: 'get',
+    path: '/api/browser/profiles',
+    summary: "List the calling key's browser profiles.",
+    scope: 'scrape',
+    response: 'The profile summaries. Profile state itself is never served.',
+  },
+  {
+    method: 'get',
+    path: '/api/browser/profiles/{id}',
+    summary: 'Read one browser profile and its privacy log.',
+    scope: 'scrape',
+    parameters: [idParameter('id', 'The profile ID.')],
+    response: 'The profile summary and its privacy log of hosts and counts.',
+  },
+  {
+    method: 'delete',
+    path: '/api/browser/profiles/{id}',
+    summary: 'Delete a browser profile and its stored state.',
+    scope: 'scrape',
+    parameters: [idParameter('id', 'The profile ID.')],
+    response: 'Confirmation that the profile was deleted.',
+  },
+);
 
 OPERATIONS.push(
   {
@@ -558,8 +845,8 @@ OPERATIONS.push(
           monitorId: { type: 'string' },
           intervalMs: { type: 'integer', minimum: 60_000, maximum: 604_800_000 },
           crawl: objectSchema({
-            maxPages: { type: 'integer', minimum: 1, maximum: 100 },
-            maxDepth: { type: 'integer', minimum: 0, maximum: 5 },
+            maxPages: { type: 'integer', minimum: 1, maximum: 100_000, description: 'Bounded by the operator cap PAGEGLEAN_CRAWL_MAX_PAGES when the schedule runs.' },
+            maxDepth: { type: 'integer', minimum: 0, maximum: 10 },
             includePatterns: { type: 'array', items: { type: 'string' } },
             excludePatterns: { type: 'array', items: { type: 'string' } },
             allowExternalLinks: { type: 'boolean' },
@@ -685,9 +972,30 @@ OPERATIONS.push(
   {
     method: 'get',
     path: '/api/config/summary',
-    summary: 'Which providers this server has configured, by name, and the models the language model endpoint serves.',
+    summary: 'Which providers and limits this server has configured, by name.',
     response:
-      'Provider names and model names only, plus whether API keys are required and whether an admin token is set. No endpoint address and no key material is ever included.',
+      'Provider and model names for the language model, embeddings, transcription, speech and OCR layers, the configured search providers, the browser engine and profile encryption mode, the crawl caps, and whether jobs persist, plus whether API keys are required and whether an admin token is set. No endpoint address and no key material is ever included.',
+  },
+  {
+    method: 'post',
+    path: '/api/speech',
+    summary: 'Turn text into speech audio through the configured speech endpoint.',
+    scope: 'scrape',
+    request: jsonBody(
+      objectSchema(
+        {
+          text: { type: 'string', minLength: 1, description: 'The words to speak, up to the server cap (PAGEGLEAN_SPEECH_MAX_CHARS, default 4000).' },
+          voice: { type: 'string', maxLength: 100, description: 'A voice name on the provider. Defaults to PAGEGLEAN_SPEECH_VOICE, or alloy.' },
+          format: { type: 'string', enum: ['mp3', 'opus', 'aac', 'flac', 'wav', 'pcm'], default: 'mp3' },
+          speed: { type: 'number', minimum: 0.25, maximum: 4 },
+          model: { type: 'string', maxLength: 200, description: 'A model name on the operator configured endpoint, instead of the configured default.' },
+          apiKey: { type: 'string', maxLength: 500, description: 'A caller key for this request, sent only to the operator configured endpoint. The x-speech-api-key header carries the same thing.' },
+        },
+        ['text'],
+      ),
+    ),
+    response:
+      'The audio bytes, with the model and voice named in the X-PageGlean-Speech-Model and X-PageGlean-Speech-Voice headers. Answers 501 when no speech endpoint is configured (PAGEGLEAN_SPEECH_BASE_URL and PAGEGLEAN_SPEECH_MODEL); PageGlean ships no voice of its own.',
   },
   {
     method: 'get',
@@ -700,6 +1008,31 @@ OPERATIONS.push(
     path: '/health',
     summary: 'Liveness only.',
     response: 'An object with ok set to true. No version or dependency detail is served here.',
+  },
+  {
+    method: 'get',
+    path: '/metrics',
+    summary: 'Prometheus text metrics: request counts and handler time by route shape, uptime, and job gauges.',
+    response:
+      'Prometheus text format. Counts and durations only: no requested address, host or key material is ever a label. On a keys-required server a valid key or an admin session is needed; metrics reads are not metered against a key quota.',
+  },
+  {
+    method: 'get',
+    path: '/read/{splat}',
+    summary: 'Read one page as markdown by putting its address in the path: /read/https://example.com/article.',
+    scope: 'scrape',
+    parameters: [
+      {
+        name: 'splat',
+        in: 'path',
+        required: true,
+        description:
+          'The full http or https address of the page, written out or percent-encoded as one segment. A query string on the /read/ address belongs to the target page.',
+        schema: { type: 'string' },
+      },
+    ],
+    response:
+      'Markdown text (text/markdown) with a short front matter block naming the title, the source address and the estimated markdown token count, then the cleaned markdown a scrape returns.',
   },
 );
 
@@ -714,9 +1047,13 @@ export function buildOpenApiSpec(): Record<string, unknown> {
           content: {
             [operation.path.endsWith('/stream')
               ? 'application/x-ndjson'
-              : operation.path.endsWith('/html')
+              : operation.path === '/metrics'
                 ? 'text/plain'
-                : 'application/json']: { schema: { type: 'object' } },
+                : operation.path.startsWith('/read/')
+                  ? 'text/markdown'
+                  : operation.path.endsWith('/html')
+                    ? 'text/plain'
+                    : 'application/json']: { schema: { type: 'object' } },
           },
         },
         '400': { description: 'The request was refused.', content: { 'application/json': { schema: errorResponse } } },

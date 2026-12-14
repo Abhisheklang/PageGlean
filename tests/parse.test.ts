@@ -130,14 +130,21 @@ describe('file parsing', () => {
     expect(json.markdown).toContain('Some plain notes.');
   });
 
-  it('rejects a file type it does not handle, by name', async () => {
+  it('answers an image with the plain OCR configuration error when no provider is set', async () => {
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
     const { status, json } = await postFile(app.baseUrl, png, 'image/png', 'photo.png');
+    expect(status).toBe(501);
+    expect(json.error.code).toBe('OCR_NOT_CONFIGURED');
+    expect(json.error.message).toContain('PAGEGLEAN_OCR_BASE_URL');
+  });
+
+  it('rejects a file type it does not handle, by name', async () => {
+    const binary = Buffer.from([0x00, 0x01, 0x02, 0x00, 0x03, 0x00, 0x04]);
+    const { status, json } = await postFile(app.baseUrl, binary, 'application/octet-stream', 'thing.bin');
     expect(status).toBe(415);
     expect(json.error.code).toBe('UNSUPPORTED_FILE');
     expect(json.error.message).toContain('PDF');
-    expect(json.error.message).toContain('HTML');
-    expect(json.error.message).toContain('plain text');
+    expect(json.error.message).toContain('DOCX');
   });
 
   it('reports a damaged PDF instead of guessing', async () => {

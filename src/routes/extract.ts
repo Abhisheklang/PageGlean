@@ -2,6 +2,7 @@ import type { Express, Request, Response } from 'express';
 import { z } from 'zod';
 import type { AppConfig } from '../config.js';
 import { extractFromHtml, isValidSelector } from '../extract/extract.js';
+import { schemaFromExample } from '../extract/fromExample.js';
 import { ExtractService } from '../extract/service.js';
 import { RecipeStore, hostOfUrl, normaliseHost } from '../extract/recipes.js';
 import { parseExtractionSchema, type ExtractionSchema } from '../extract/schema.js';
@@ -38,7 +39,14 @@ const extractRequest = z
   .object({
     url: urlField.optional(),
     snapshotId: z.string().min(1, 'The snapshotId field is empty.').optional(),
+    // Raw HTML the caller already holds, extracted without a fetch.
+    // baseUrl is the address it came from, for relative links.
+    html: z.string().min(1, 'The html field is empty.').max(10 * 1024 * 1024).optional(),
+    baseUrl: urlField.optional(),
     schema: z.unknown().optional(),
+    // One example record in the shape wanted back; a schema is read
+    // off it. An alternative to schema and fields.
+    example: z.unknown().optional(),
     // Plain-language field descriptions, as an alternative to a
     // schema: "the price", "whether it is in stock". A schema is
     // built from them before the extraction runs, and the response
@@ -56,6 +64,14 @@ const extractRequest = z
     verifyVisually: z.boolean().optional(),
     format: z.enum(['citations']).optional(),
     includeEmbeddings: z.boolean().optional(),
+    // 'deterministic' is the default and never calls a model for
+    // values. 'llm-filled' is the explicit opt-in: missing fields are
+    // offered to the configured model and marked llm-filled.
+    mode: z.enum(['deterministic', 'llm-filled']).optional(),
+    // A caller key for LLM-filled mode, sent only to the operator's
+    // configured endpoint.
+    llmApiKey: z.string().min(1).max(500).optional(),
+    collectContacts: z.boolean().optional(),
     // An optional model name for the plain-language fields route:
     // the model the configured provider endpoint should use to build
     // the schema. Only a name; it is sent to the operator's own
@@ -75,17 +91,25 @@ const compareRequest = z
       .min(2, 'A comparison needs at least two URLs.')
       .max(10, 'A comparison takes at most 10 URLs. Split a longer list into two comparisons.'),
     schema: z.unknown().optional(),
+    example: z.unknown().optional(),
     verifyVisually: z.boolean().optional(),
     format: z.enum(['citations']).optional(),
+    mode: z.enum(['deterministic', 'llm-filled']).optional(),
+    llmApiKey: z.string().min(1).max(500).optional(),
+    collectContacts: z.boolean().optional(),
   })
   .strict();
 
 const reextractRequest = z
   .object({
     schema: z.unknown().optional(),
+    example: z.unknown().optional(),
     verifyVisually: z.boolean().optional(),
     format: z.enum(['citations']).optional(),
     includeEmbeddings: z.boolean().optional(),
+    mode: z.enum(['deterministic', 'llm-filled']).optional(),
+    llmApiKey: z.string().min(1).max(500).optional(),
+    collectContacts: z.boolean().optional(),
   })
   .strict();
 
@@ -191,23 +215,34 @@ export function registerExtractRoutes(app: Express, deps: ExtractRoutesDeps): vo
         if (!parsed.success) {
           throw new ScrapeError('INVALID_REQUEST', describeIssues(parsed.error));
         }
-        const { url, snapshotId, verifyVisually, format, includeEmbeddings, fields, model } = parsed.data;
-        if ((url === undefined) === (snapshotId === undefined)) {
+        const { url, snapshotId, html, baseUrl, verifyVisually, format, includeEmbeddings, fields, model, mode, llmApiKey, collectContacts } = parsed.data;
+        const inputs = [url, snapshotId, html].filter((value) => value !== undefined);
+        if (inputs.length !== 1) {
           throw new ScrapeError(
             'INVALID_REQUEST',
-            'Send exactly one of url (extract from a live page) or snapshotId (extract from a stored snapshot).',
+            'Send exactly one of url (extract from a live page), snapshotId (extract from a stored snapshot) or html (extract from raw HTML you already hold).',
           );
         }
-        if (fields !== undefined && parsed.data.schema !== undefined) {
+        const schemaForms = [fields, parsed.data.schema, parsed.data.example].filter(
+          (value) => value !== undefined,
+        );
+        if (schemaForms.length > 1) {
           throw new ScrapeError(
             'INVALID_REQUEST',
-            'Send either a schema or plain-language fields, not both.',
+            'Send either a schema, plain-language fields, or an example record, not both.',
           );
         }
-        if (model !== undefined && fields === undefined) {
+        if (model !== undefined && fields === undefined && mode !== 'llm-filled') {
           throw new ScrapeError(
             'INVALID_REQUEST',
-            'The model field only applies when the fields are described in plain words: it names the model that builds the schema from them. Send fields with it, or leave the model out.',
+            'The model field only applies when the fields are described in plain words or mode is llm-filled: it names the model that builds the schema or fills missing fields. Send fields or mode with it, or leave the model out.',
+          );
+        }
+        if (mode === 'llm-filled' && !llmConfigured(config)) {
+          throw new ScrapeError(
+            'MODEL_NOT_CONFIGURED',
+            'LLM-filled extraction was asked for, but no language model provider is configured on this server, so no field can be model-filled. Configure a provider (PAGEGLEAN_LLM_BASE_URL, PAGEGLEAN_LLM_API_KEY and PAGEGLEAN_LLM_MODEL, or PAGEGLEAN_LLM_PROVIDER=ollama), or use the default deterministic mode.',
+            501,
           );
         }
         if (model !== undefined && !llmConfigured(config)) {
@@ -225,6 +260,8 @@ export function registerExtractRoutes(app: Express, deps: ExtractRoutesDeps): vo
             ...(built.model ? { modelUsed: built.model } : {}),
           };
           schemaWarnings = built.warnings;
+        } else if (parsed.data.example !== undefined) {
+          schema = schemaFromExample(parsed.data.example);
         } else {
           schema = parseExtractionSchema(parsed.data.schema);
         }
@@ -238,10 +275,22 @@ export function registerExtractRoutes(app: Express, deps: ExtractRoutesDeps): vo
             );
           }
         }
-        const options = { verifyVisually, format, includeEmbeddings, ...schemaOptions, ownerKeyId: callerOf(response).keyId };
+        const options = {
+          verifyVisually,
+          format,
+          includeEmbeddings,
+          mode,
+          llmModel: mode === 'llm-filled' ? model : undefined,
+          llmApiKey,
+          collectContacts,
+          ...schemaOptions,
+          ownerKeyId: callerOf(response).keyId,
+        };
         const result = url
           ? await extractService.extractFromUrl(url, schema, options)
-          : await extractService.extractFromSnapshot(snapshotId as string, schema, options);
+          : html !== undefined
+            ? await extractService.extractFromHtmlInput(html, schema, options, baseUrl ?? '')
+            : await extractService.extractFromSnapshot(snapshotId as string, schema, options);
         if (schemaWarnings.length > 0) result.warnings.unshift(...schemaWarnings);
         if (url && result.engine === 'browser') tiers.browser.record(source);
         logEvent('info', 'extraction_completed', {
@@ -255,7 +304,7 @@ export function registerExtractRoutes(app: Express, deps: ExtractRoutesDeps): vo
     }
   });
   app.all('/api/extract', (request: Request, response: Response) =>
-    methodNotAllowed(request, response, 'POST', 'Send a JSON body with a url or snapshotId and a schema.'),
+    methodNotAllowed(request, response, 'POST', 'Send a JSON body with a url, snapshotId or html, and a schema, fields or example.'),
   );
 
   app.post('/api/compare', async (request: Request, response: Response, next) => {
@@ -265,10 +314,16 @@ export function registerExtractRoutes(app: Express, deps: ExtractRoutesDeps): vo
         if (!parsed.success) {
           throw new ScrapeError('INVALID_REQUEST', describeIssues(parsed.error));
         }
-        const schema = parseExtractionSchema(parsed.data.schema);
+        const schema =
+          parsed.data.example !== undefined
+            ? schemaFromExample(parsed.data.example)
+            : parseExtractionSchema(parsed.data.schema);
         const result = await extractService.compare(parsed.data.urls, schema, {
           verifyVisually: parsed.data.verifyVisually,
           format: parsed.data.format,
+          mode: parsed.data.mode,
+          llmApiKey: parsed.data.llmApiKey,
+          collectContacts: parsed.data.collectContacts,
           ownerKeyId: callerOf(response).keyId,
         });
         response.json(result);
@@ -288,7 +343,10 @@ export function registerExtractRoutes(app: Express, deps: ExtractRoutesDeps): vo
         if (!parsed.success) {
           throw new ScrapeError('INVALID_REQUEST', describeIssues(parsed.error));
         }
-        const schema = parseExtractionSchema(parsed.data.schema);
+        const schema =
+          parsed.data.example !== undefined
+            ? schemaFromExample(parsed.data.example)
+            : parseExtractionSchema(parsed.data.schema);
         if (snapshots) {
           const stored = await snapshots.get(String(request.params.id ?? ''));
           if (!stored || !visibleToCaller(callerOf(response), stored.meta.ownerKeyId)) {
@@ -302,7 +360,14 @@ export function registerExtractRoutes(app: Express, deps: ExtractRoutesDeps): vo
         const result = await extractService.extractFromSnapshot(
           String(request.params.id ?? ''),
           schema,
-          { verifyVisually: parsed.data.verifyVisually, format: parsed.data.format, includeEmbeddings: parsed.data.includeEmbeddings },
+          {
+            verifyVisually: parsed.data.verifyVisually,
+            format: parsed.data.format,
+            includeEmbeddings: parsed.data.includeEmbeddings,
+            mode: parsed.data.mode,
+            llmApiKey: parsed.data.llmApiKey,
+            collectContacts: parsed.data.collectContacts,
+          },
         );
         response.json(result);
       });

@@ -46,7 +46,7 @@ function registeredRoutes(expressApp: unknown): Array<{ method: string; path: st
       for (const method of methods) {
         found.push({
           method: method.toLowerCase(),
-          path: routePath.replace(/:([A-Za-z]+)/g, '{$1}'),
+          path: routePath.replace(/:([A-Za-z]+)/g, '{$1}').replace('*splat', '{splat}'),
         });
       }
     }

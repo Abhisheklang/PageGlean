@@ -131,18 +131,30 @@ export function budgetNote(cap: 'maxTokens' | 'maxDurationMs', budget: JobBudget
 }
 
 // A batch is the crawl job machinery with the link following removed:
-// the caller names every URL, and each one is scraped in order.
+// the caller names every URL, and each one is scraped in order. The
+// next input position lives on the job, so a paused or restarted
+// batch carries on from the first URL it had not finished; the URL in
+// flight when the process stopped is scraped again, never skipped.
+// onCheckpoint is called after every URL so the caller can persist
+// the job.
 export async function runBatch(
   job: Job,
   service: ScrapeService,
   urls: string[],
   budget?: JobBudget,
+  onCheckpoint?: () => void,
 ): Promise<void> {
-  const startedAt = Date.now();
+  const startedAt = Date.now() - (job.batchElapsedMs ?? 0);
   job.totalDiscovered = urls.length;
-  for (const url of urls) {
+  let index = Math.min(job.batchIndex ?? 0, urls.length);
+  job.batchIndex = index;
+  while (index < urls.length) {
     if (job.cancelRequested) {
       job.note = 'The batch was cancelled.';
+      break;
+    }
+    if (job.pauseRequested) {
+      job.note = 'The batch is paused. Resume it to carry on from where it stopped.';
       break;
     }
     const cap = budgetCapReached(job, budget, startedAt);
@@ -151,9 +163,16 @@ export async function runBatch(
       job.note = budgetNote(cap, budget ?? {});
       break;
     }
+    const url = urls[index] as string;
     const result = await scrapeIntoJob(job, service, url);
     if (result) {
       job.tokensSpent = (job.tokensSpent ?? 0) + estimateTokens(result.markdown);
     }
+    index += 1;
+    job.batchIndex = index;
+    job.batchElapsedMs = Date.now() - startedAt;
+    onCheckpoint?.();
   }
+  job.batchElapsedMs = Date.now() - startedAt;
+  onCheckpoint?.();
 }

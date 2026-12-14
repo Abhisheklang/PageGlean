@@ -52,8 +52,15 @@ export type ScalarType = 'string' | 'number' | 'boolean';
 export interface FieldSpec {
   type: 'string' | 'number' | 'boolean' | 'array' | 'object';
   description?: string;
-  items?: { type: ScalarType };
+  items?: { type: ScalarType | 'object'; fields?: Record<string, FieldSpec> };
   fields?: Record<string, FieldSpec>;
+  // One locator instead of label matching: a CSS selector, an XPath,
+  // a regex (first group when it has one), or a collect selector for
+  // repeated items.
+  selector?: string;
+  xpath?: string;
+  regex?: string;
+  collect?: string;
 }
 
 export interface ExtractionSchema {
@@ -112,6 +119,74 @@ export interface ActionResult {
   error?: string;
 }
 
+export type ScrapePresetName = 'reader' | 'index' | 'research' | 'agent';
+
+export interface ScrapePresetInfo {
+  name: ScrapePresetName;
+  description: string;
+  fills: string;
+}
+
+// The four named scrape presets. A preset is sent as the scrape
+// request's preset field; the server expands it into output options,
+// and an output option set explicitly on the same request wins.
+export const SCRAPE_PRESETS: readonly ScrapePresetInfo[] = [
+  {
+    name: 'reader',
+    description: 'A page to read: front matter, then fit markdown with boilerplate trimmed.',
+    fills: 'output.format frontmatter, output.fitMarkdown true',
+  },
+  {
+    name: 'index',
+    description: 'A page to index: plain text cut into heading chunks of about 512 tokens.',
+    fills: 'output.format plain, heading chunking at 512 tokens with 64 tokens of overlap',
+  },
+  {
+    name: 'research',
+    description:
+      'A page to cite: fit markdown with numbered citations, cut into heading chunks of about 1000 tokens.',
+    fills: 'output.format citations, output.fitMarkdown true, heading chunking at 1000 tokens',
+  },
+  {
+    name: 'agent',
+    description:
+      'A page for an agent context window: fit markdown in structured chunks, capped at 4000 tokens, links kept as text and images as alt text.',
+    fills:
+      'output.fitMarkdown true, structured chunking at 800 tokens, a 4000 token truncate budget, link and image retention',
+  },
+] as const;
+
+export interface CookieInput {
+  name: string;
+  value: string;
+  domain?: string;
+  path?: string;
+}
+
+export interface OutputOptions {
+  format?: 'markdown' | 'citations' | 'frontmatter' | 'plain' | 'csv' | 'xml' | 'warc';
+  fitMarkdown?: boolean;
+  chunking?:
+    | boolean
+    | {
+        maxChars?: number;
+        maxTokens?: number;
+        overlapChars?: number;
+        overlapTokens?: number;
+        strategy?: 'heading' | 'structured' | 'fixed';
+      };
+  tokenBudget?: { maxTokens: number; mode?: 'truncate' | 'reject' };
+  retention?: { links?: 'keep' | 'text' | 'remove'; images?: 'keep' | 'alt' | 'remove' };
+  markdownStyle?: {
+    headingStyle?: 'atx' | 'setext';
+    bulletListMarker?: '-' | '*' | '+';
+    codeBlockStyle?: 'fenced' | 'indented';
+    emDelimiter?: '*' | '_';
+    strongDelimiter?: '**' | '__';
+    linkStyle?: 'inlined' | 'referenced';
+  };
+}
+
 export interface ScrapeOptions {
   actions?: BrowserAction[];
   includeScreenshot?: boolean;
@@ -120,6 +195,36 @@ export interface ScrapeOptions {
   includeEmbeddings?: boolean;
   transcribeMedia?: boolean;
   includeHtml?: boolean;
+  // Caller page controls. Header names come from a server allowlist;
+  // cookies are scoped to the target host; a script runs only when
+  // allowScriptInjection is set on the same request.
+  headers?: Record<string, string>;
+  cookies?: CookieInput[];
+  userAgent?: string;
+  referer?: string;
+  targetSelectors?: string[];
+  removeSelectors?: string[];
+  excludedTags?: string[];
+  waitFor?: { selector?: string; text?: string; timeoutMs?: number };
+  viewport?: { width: number; height: number; deviceScaleFactor?: number; isMobile?: boolean };
+  locale?: string;
+  timezoneId?: string;
+  script?: { code: string; timeoutMs?: number };
+  allowScriptInjection?: boolean;
+  includeIframes?: boolean;
+  includeShadowDom?: boolean;
+  preset?: ScrapePresetName;
+  output?: OutputOptions;
+  retry?: {
+    maxAttempts?: number;
+    baseDelayMs?: number;
+    maxDelayMs?: number;
+    retryOnStatus?: number[];
+    retryOnBlock?: boolean;
+  };
+  proxies?: string[];
+  captchaHook?: { webhookUrl: string; callerKey?: string };
+  cache?: { mode?: 'default' | 'bypass' | 'serve' | 'freshness'; maxAgeSeconds?: number };
 }
 
 export interface QualityReport {
@@ -171,6 +276,46 @@ export interface ScrapeResult {
   embeddings?: EmbeddingsBlock;
   html?: string;
   htmlTruncated?: boolean;
+  fitMarkdown?: string;
+  chunks?: Array<{
+    index: number;
+    text: string;
+    headingPath: string[];
+    charCount: number;
+    tokenEstimate: number;
+  }>;
+  output?: { format: string; contentType: string; body: string };
+  truncated?: boolean;
+  block?: {
+    blocked: true;
+    reason: string;
+    vendor: string | null;
+    status: number;
+    detail: string;
+    retryable: boolean;
+  };
+  attempts?: Array<{
+    attempt: number;
+    status: number | null;
+    durationMs: number;
+    proxyIndex: number | null;
+    outcome: 'response' | 'error';
+    blockReason?: string;
+    delayBeforeNextMs?: number;
+  }>;
+  cache?: { mode: string; hit: boolean; ageMs?: number; etag?: string; revalidated?: boolean };
+  scriptResult?: { ok: boolean; error?: string; durationMs: number };
+  waitSatisfied?: boolean;
+  captchaHook?: { configured: true; invoked: boolean; webhookStatus?: number; detail: string };
+  // Set when the address served a file instead of a page and the
+  // parse pipeline read it.
+  file?: {
+    format: ParseFormat;
+    filename: string | null;
+    pages?: number;
+    data?: unknown;
+    vision?: { mode: 'ocr' | 'caption'; model: string };
+  };
 }
 
 // --- Extract --------------------------------------------------------------
@@ -179,12 +324,31 @@ export interface ExtractOptions {
   verifyVisually?: boolean;
   format?: 'citations';
   includeEmbeddings?: boolean;
+  // deterministic (the default) never calls a model for values;
+  // llm-filled asks the configured model to fill only missing
+  // fields, marked llm-filled in fieldSources.
+  mode?: 'deterministic' | 'llm-filled';
+  llmApiKey?: string;
+  collectContacts?: boolean;
+}
+
+export interface Contacts {
+  emails: string[];
+  phones: string[];
+  socialLinks: Array<{ platform: string; url: string }>;
+  addresses: string[];
 }
 
 export interface ExtractInput extends ExtractOptions {
   url?: string;
   snapshotId?: string;
+  // Raw HTML the caller already holds, extracted without a fetch.
+  html?: string;
+  baseUrl?: string;
   schema?: ExtractionSchema;
+  // One example record in the shape wanted back; a schema is read
+  // off its values. An alternative to schema and fields.
+  example?: unknown;
   // Plain-language field descriptions, as an alternative to schema.
   fields?: string[];
   // A model name to serve this request, sent to the operator's
@@ -213,6 +377,7 @@ export interface ExtractResult {
   // The model that served the request, when the schema came from
   // the provider route.
   modelUsed?: string;
+  contacts?: Contacts;
   warnings: string[];
 }
 
@@ -307,6 +472,17 @@ export interface CrawlOptions {
   goal?: string;
   stopWhenScoreBelow?: number;
   autoTag?: boolean;
+  strategy?: 'bfs' | 'dfs' | 'best-first' | 'adaptive';
+  concurrency?: number;
+  perDomainConcurrency?: number;
+  crawlDelayMs?: number;
+  pathBudgets?: Array<{ pattern: string; maxPages: number }>;
+  allowSubdomains?: boolean;
+  allowedDomains?: string[];
+  useSitemap?: boolean;
+  sitemapOnly?: boolean;
+  seedFromCommonPaths?: boolean;
+  maxDiscovered?: number;
   budget?: JobBudget;
   webhook?: WebhookConfig;
 }
@@ -325,12 +501,13 @@ export interface JobStarted {
 export interface JobSummary {
   id: string;
   kind: 'crawl' | 'batch';
-  status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+  status: 'queued' | 'running' | 'paused' | 'done' | 'failed' | 'cancelled';
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
   seedUrl?: string;
-  progress: { discovered: number; completed: number; succeeded: number; failed: number };
+  progress: { discovered: number; completed: number; succeeded: number; failed: number; queued?: number };
+  resumedCount?: number;
   note?: string;
   budgetReached?: string;
   tokensSpent?: number;
@@ -374,6 +551,20 @@ export type JobStreamEvent =
 
 // --- Map, search, parse -----------------------------------------------------
 
+export interface MapOptions {
+  sources?: {
+    sitemap?: boolean;
+    robots?: boolean;
+    walk?: boolean;
+    commonPaths?: boolean;
+    feeds?: boolean;
+    certificateTransparency?: boolean;
+  };
+  maxDepth?: number;
+  maxWalkPages?: number;
+  includeSubdomains?: boolean;
+}
+
 export interface MapOutcome {
   url: string;
   count: number;
@@ -381,27 +572,160 @@ export interface MapOutcome {
   fromSitemap: number;
   fromWalk: number;
   truncated: boolean;
+  [key: string]: unknown;
+}
+
+export type SearchProviderName = 'bing' | 'brave' | 'tavily' | 'exa';
+export type SearchMode = 'web' | 'news' | 'images';
+
+export interface SearchOptions {
+  provider?: SearchProviderName | 'auto';
+  // A caller key for the named provider, for this request only.
+  apiKey?: string;
+  mode?: SearchMode;
+  site?: string;
+  excludeSites?: string[];
+  language?: string;
+  country?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  freshness?: 'day' | 'week' | 'month' | 'year';
+  snippetOnly?: boolean;
+  includeFavicons?: boolean;
+}
+
+export interface SearchHit {
+  url: string;
+  title: string;
+  snippet?: string;
+  favicon?: string;
+  publishedAt?: string;
+  imageUrl?: string;
+  thumbnailUrl?: string;
+  source?: string;
 }
 
 export interface SearchOutcome {
   query: string;
   source: string;
+  provider: SearchProviderName;
+  mode: SearchMode;
+  snippetOnly: boolean;
+  hits: SearchHit[];
   results: ScrapeResult[];
   failures: Array<{ url: string; code: string; error: string }>;
 }
 
+export type ParseFormat =
+  | 'pdf'
+  | 'docx'
+  | 'xlsx'
+  | 'csv'
+  | 'xml'
+  | 'json'
+  | 'html'
+  | 'text'
+  | 'image';
+
 export interface ParseOutcome {
-  format: 'pdf' | 'html' | 'text';
+  format: ParseFormat;
   filename: string | null;
   title: string | null;
   markdown: string;
   pages?: number;
+  pageTexts?: Array<{ page: number; markdown: string }>;
+  data?: unknown;
+  vision?: { mode: 'ocr' | 'caption'; model: string };
   warnings: string[];
+  // Set on a remote file parse: the address asked for and landed on.
+  url?: string;
+  finalUrl?: string;
+  status?: number;
+  contentType?: string;
 }
 
 export interface ParseHints {
   filename?: string;
   contentType?: string;
+  pages?: number[];
+  perPage?: boolean;
+  ocr?: boolean;
+  mode?: 'ocr' | 'caption';
+  // A caller OCR key and model, sent as headers; the endpoint stays
+  // the operator's configured one.
+  ocrApiKey?: string;
+  ocrModel?: string;
+}
+
+export interface ParseUrlOptions {
+  baseUrl?: string;
+  filename?: string;
+  pages?: number[];
+  perPage?: boolean;
+  ocr?: boolean;
+  mode?: 'ocr' | 'caption';
+  ocrApiKey?: string;
+  ocrModel?: string;
+}
+
+// --- Speech -----------------------------------------------------------------
+
+export type SpeechFormat = 'mp3' | 'opus' | 'aac' | 'flac' | 'wav' | 'pcm';
+
+export interface SpeechOptions {
+  voice?: string;
+  format?: SpeechFormat;
+  speed?: number;
+  // A model name on the operator configured endpoint.
+  model?: string;
+  // A caller key for this request, sent only to the operator
+  // configured endpoint.
+  apiKey?: string;
+}
+
+export interface SpeechResult {
+  audio: Uint8Array;
+  contentType: string;
+  model: string | null;
+  voice: string | null;
+}
+
+// --- Browser capture and profiles -------------------------------------------
+
+export type BrowserEngineName = 'chromium' | 'firefox' | 'webkit';
+
+export interface BrowserCaptureOptions {
+  engine?: BrowserEngineName;
+  actions?: BrowserAction[];
+  includeScreenshot?: boolean;
+  fullPageScreenshot?: boolean;
+  capturePdf?: boolean;
+  captureMhtml?: boolean;
+  captureConsole?: boolean;
+  captureNetwork?: boolean;
+  captureDownloads?: { maxBytes?: number; allowedTypes?: string[] };
+  profileId?: string;
+  includeHtml?: boolean;
+}
+
+export interface BrowserCaptureResult {
+  url: string;
+  finalUrl: string;
+  status: number;
+  profileId?: string;
+  [key: string]: unknown;
+}
+
+export interface BrowserProfile {
+  id: string;
+  name: string;
+  engine: BrowserEngineName;
+  createdAt: string;
+  lastUsedAt: string | null;
+  hasState: boolean;
+  privacyLogEntries: number;
+  encryption: 'operator-key' | 'generated-key-file';
+  [key: string]: unknown;
 }
 
 // --- Snapshots and recipes ----------------------------------------------------
@@ -589,6 +913,89 @@ export interface KeyUsage {
   total: number;
 }
 
+// --- Token accounting -----------------------------------------------------------
+//
+// Adds up the token numbers results already carry: estimated
+// markdown tokens from scrape receipts and job pages (or a job's
+// tokensSpent total when its pages are not present), raw HTML
+// estimates, and provider-reported language model tokens. A cost
+// figure appears only when the caller supplies their own price per
+// thousand tokens, labelled as an estimate at that price. PageGlean
+// itself charges nothing and knows no provider prices.
+
+export interface UsageSummary {
+  results: number;
+  markdownTokens: number;
+  rawHtmlTokens: number;
+  providerPromptTokens: number;
+  providerCompletionTokens: number;
+  providerTotalTokens: number;
+  estimatedCost?: number;
+  pricePerThousandTokens?: number;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function usageNumber(record: Record<string, unknown>, name: string): number {
+  const value = record[name];
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+export function summarizeUsage(input: unknown, pricePerThousandTokens?: number): UsageSummary {
+  const summary: UsageSummary = {
+    results: 0,
+    markdownTokens: 0,
+    rawHtmlTokens: 0,
+    providerPromptTokens: 0,
+    providerCompletionTokens: 0,
+    providerTotalTokens: 0,
+  };
+  const addTokens = (value: unknown): void => {
+    if (!isRecord(value)) return;
+    summary.markdownTokens += usageNumber(value, 'markdown');
+    summary.rawHtmlTokens += usageNumber(value, 'rawHtml');
+  };
+  const addProvider = (value: unknown): void => {
+    if (!isRecord(value)) return;
+    summary.providerPromptTokens += usageNumber(value, 'promptTokens');
+    summary.providerCompletionTokens += usageNumber(value, 'completionTokens');
+    summary.providerTotalTokens += usageNumber(value, 'totalTokens');
+  };
+  const addResult = (value: unknown): void => {
+    if (!isRecord(value)) return;
+    summary.results += 1;
+    addProvider(value.providerUsage);
+    addProvider(value.usage);
+    addTokens(value.tokens);
+    const pages = Array.isArray(value.pages) ? value.pages : null;
+    if (pages && pages.length > 0) {
+      for (const page of pages) if (isRecord(page)) addTokens(page.tokens);
+    } else {
+      summary.markdownTokens += usageNumber(value, 'tokensSpent');
+    }
+    if (Array.isArray(value.results)) {
+      for (const entry of value.results) if (isRecord(entry)) addTokens(entry.tokens);
+    }
+  };
+  if (Array.isArray(input)) {
+    for (const entry of input) addResult(entry);
+  } else {
+    addResult(input);
+  }
+  if (
+    pricePerThousandTokens !== undefined &&
+    Number.isFinite(pricePerThousandTokens) &&
+    pricePerThousandTokens >= 0
+  ) {
+    const billable = summary.markdownTokens + summary.providerTotalTokens;
+    summary.pricePerThousandTokens = pricePerThousandTokens;
+    summary.estimatedCost = Math.round((billable / 1000) * pricePerThousandTokens * 1e6) / 1e6;
+  }
+  return summary;
+}
+
 // --- The client -----------------------------------------------------------------
 
 interface RequestInit2 {
@@ -598,6 +1005,7 @@ interface RequestInit2 {
   contentType?: string;
   filename?: string;
   admin?: boolean;
+  headers?: Record<string, string>;
 }
 
 export class PageGlean {
@@ -626,7 +1034,7 @@ export class PageGlean {
     if (init.filename) headers['x-filename'] = init.filename;
     const credential = init.admin ? this.adminToken : this.apiKey;
     if (credential) headers.authorization = `Bearer ${credential}`;
-    return headers;
+    return { ...headers, ...(init.headers ?? {}) };
   }
 
   private async errorFrom(response: Response): Promise<PageGleanError> {
@@ -709,6 +1117,19 @@ export class PageGlean {
     return this.request('/health');
   }
 
+  // Prometheus text metrics: request counts and handler time by
+  // route shape, uptime and job gauges. Counts only, never a
+  // requested address or key material.
+  metrics(): Promise<string> {
+    return this.requestText('/metrics');
+  }
+
+  // The prefix reading route: the page as markdown text with a
+  // short front matter block, through GET /read/<address>.
+  read(url: string): Promise<string> {
+    return this.requestText(`/read/${url}`);
+  }
+
   openapi(): Promise<Record<string, unknown>> {
     return this.request('/api/openapi.json');
   }
@@ -723,8 +1144,29 @@ export class PageGlean {
     llm:
       | { configured: false }
       | { configured: true; provider: string; model: string; models: string[] };
-    embeddings: { configured: false } | { configured: true; provider: string; model: string };
-    transcription: { configured: false } | { configured: true; provider: string; model: string };
+    embeddings: { configured: false } | { configured: true; model: string };
+    transcription: { configured: false } | { configured: true; model: string };
+    speech:
+      | { configured: false; callerKeyAccepted: boolean; maxChars: number }
+      | {
+          configured: true;
+          model: string;
+          voice: string;
+          callerKeyAccepted: boolean;
+          maxChars: number;
+        };
+    ocr:
+      | { configured: false; callerKeyAccepted: boolean }
+      | { configured: true; model: string; callerKeyAccepted: boolean };
+    search: { providers: string[]; defaultProvider: string };
+    browser: {
+      engine: BrowserEngineName;
+      cdpConfigured: boolean;
+      profileEncryption: string;
+      downloadMaxBytes: number;
+    };
+    crawl: { maxPages: number; maxDiscovered: number };
+    jobs: { persist: boolean; maxConcurrent: number; maxStored: number };
   }> {
     return this.request('/api/config/summary');
   }
@@ -740,6 +1182,16 @@ export class PageGlean {
     return this.request('/api/scrape', { method: 'POST', body: { url, ...options } });
   }
 
+  // A scrape with one of the four named presets. Options set
+  // alongside the preset win over the preset's own values.
+  scrapeWithPreset(
+    url: string,
+    preset: ScrapePresetName,
+    options: ScrapeOptions = {},
+  ): Promise<ScrapeResult> {
+    return this.scrape(url, { ...options, preset });
+  }
+
   extract(input: ExtractInput): Promise<ExtractResult> {
     return this.request('/api/extract', { method: 'POST', body: input });
   }
@@ -751,8 +1203,15 @@ export class PageGlean {
     return this.request('/api/pick/preview', { method: 'POST', body: { url } });
   }
 
-  compare(urls: string[], schema: ExtractionSchema, options: ExtractOptions = {}): Promise<CompareResult> {
-    return this.request('/api/compare', { method: 'POST', body: { urls, schema, ...options } });
+  compare(
+    urls: string[],
+    schema: ExtractionSchema | undefined,
+    options: ExtractOptions & { example?: unknown } = {},
+  ): Promise<CompareResult> {
+    return this.request('/api/compare', {
+      method: 'POST',
+      body: { urls, ...(schema ? { schema } : {}), ...options },
+    });
   }
 
   inferSchema(input: InferSchemaInput): Promise<InferSchemaResult> {
@@ -767,17 +1226,17 @@ export class PageGlean {
     return this.request('/api/entities', { method: 'POST', body: input });
   }
 
-  map(url: string, limit?: number): Promise<MapOutcome> {
+  map(url: string, limit?: number, options: MapOptions = {}): Promise<MapOutcome> {
     return this.request('/api/map', {
       method: 'POST',
-      body: { url, ...(limit !== undefined ? { limit } : {}) },
+      body: { url, ...(limit !== undefined ? { limit } : {}), ...options },
     });
   }
 
-  search(query: string, limit?: number): Promise<SearchOutcome> {
+  search(query: string, limit?: number, options: SearchOptions = {}): Promise<SearchOutcome> {
     return this.request('/api/search', {
       method: 'POST',
-      body: { query, ...(limit !== undefined ? { limit } : {}) },
+      body: { query, ...(limit !== undefined ? { limit } : {}), ...options },
     });
   }
 
@@ -785,11 +1244,90 @@ export class PageGlean {
   // the endpoint defines; the filename and content type travel as
   // hints in headers.
   parse(data: Uint8Array, hints: ParseHints = {}): Promise<ParseOutcome> {
-    return this.request('/api/parse', {
+    const query = new URLSearchParams();
+    if (hints.pages && hints.pages.length > 0) query.set('pages', hints.pages.join(','));
+    if (hints.perPage) query.set('perPage', '1');
+    if (hints.ocr !== undefined) query.set('ocr', hints.ocr ? '1' : '0');
+    if (hints.mode) query.set('mode', hints.mode);
+    const suffix = query.toString() ? `?${query.toString()}` : '';
+    return this.request(`/api/parse${suffix}`, {
       method: 'POST',
       rawBody: data,
       contentType: hints.contentType ?? 'application/octet-stream',
       ...(hints.filename ? { filename: hints.filename } : {}),
+      headers: {
+        ...(hints.ocrApiKey ? { 'x-ocr-api-key': hints.ocrApiKey } : {}),
+        ...(hints.ocrModel ? { 'x-ocr-model': hints.ocrModel } : {}),
+      },
+    });
+  }
+
+  // Parses a remote file at a URL, or raw HTML, through the same
+  // endpoint's JSON form. Exactly one of url and html.
+  parseRemote(
+    input: { url: string } | { html: string },
+    options: ParseUrlOptions = {},
+  ): Promise<ParseOutcome> {
+    const { ocrApiKey, ocrModel, ...body } = options;
+    return this.request('/api/parse', {
+      method: 'POST',
+      body: { ...input, ...body },
+      headers: {
+        ...(ocrApiKey ? { 'x-ocr-api-key': ocrApiKey } : {}),
+        ...(ocrModel ? { 'x-ocr-model': ocrModel } : {}),
+      },
+    });
+  }
+
+  // Turns text into speech audio through the speech endpoint the
+  // server operator configured. Answers with a PageGleanError whose
+  // code is SPEECH_NOT_CONFIGURED and status 501 when no endpoint is
+  // configured; PageGlean ships no voice of its own.
+  async speech(text: string, options: SpeechOptions = {}): Promise<SpeechResult> {
+    const response = await this.send(`${this.baseUrl}/api/speech`, {
+      method: 'POST',
+      headers: { ...this.headers({ body: {} }) },
+      body: JSON.stringify({ text, ...options }),
+    });
+    if (!response.ok) throw await this.errorFrom(response);
+    return {
+      audio: new Uint8Array(await response.arrayBuffer()),
+      contentType: response.headers.get('content-type') ?? 'application/octet-stream',
+      model: response.headers.get('x-pageglean-speech-model'),
+      voice: response.headers.get('x-pageglean-speech-voice'),
+    };
+  }
+
+  // Renders a page and returns the captures a scrape does not:
+  // full-page screenshot, page PDF, MHTML, console messages, network
+  // record and downloads, optionally inside a persistent profile.
+  browserCapture(url: string, options: BrowserCaptureOptions = {}): Promise<BrowserCaptureResult> {
+    return this.request('/api/browser/capture', { method: 'POST', body: { url, ...options } });
+  }
+
+  createBrowserProfile(
+    name: string,
+    engine?: BrowserEngineName,
+  ): Promise<BrowserProfile> {
+    return this.request('/api/browser/profiles', {
+      method: 'POST',
+      body: { name, ...(engine ? { engine } : {}) },
+    });
+  }
+
+  listBrowserProfiles(): Promise<{ profiles: BrowserProfile[]; count: number }> {
+    return this.request('/api/browser/profiles');
+  }
+
+  getBrowserProfile(
+    id: string,
+  ): Promise<BrowserProfile & { privacyLog: Array<Record<string, unknown>> }> {
+    return this.request(`/api/browser/profiles/${encodeURIComponent(id)}`);
+  }
+
+  deleteBrowserProfile(id: string): Promise<{ deleted: boolean }> {
+    return this.request(`/api/browser/profiles/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
     });
   }
 
@@ -813,6 +1351,21 @@ export class PageGlean {
 
   cancelCrawl(id: string): Promise<JobSummary> {
     return this.request(`/api/crawl/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+
+  pauseCrawl(id: string): Promise<JobSummary> {
+    return this.request(`/api/crawl/${encodeURIComponent(id)}/pause`, { method: 'POST', body: {} });
+  }
+
+  resumeCrawl(id: string): Promise<JobSummary> {
+    return this.request(`/api/crawl/${encodeURIComponent(id)}/resume`, { method: 'POST', body: {} });
+  }
+
+  // The standalone scraper script repeating this crawl without
+  // PageGlean: one dependency-free Node file, no key or webhook
+  // secret in it.
+  crawlScript(id: string): Promise<string> {
+    return this.requestText(`/api/crawl/${encodeURIComponent(id)}/script`);
   }
 
   streamCrawl(id: string): AsyncGenerator<JobStreamEvent> {
@@ -839,6 +1392,14 @@ export class PageGlean {
     return this.request(`/api/batch/${encodeURIComponent(id)}`, { method: 'DELETE' });
   }
 
+  pauseBatch(id: string): Promise<JobSummary> {
+    return this.request(`/api/batch/${encodeURIComponent(id)}/pause`, { method: 'POST', body: {} });
+  }
+
+  resumeBatch(id: string): Promise<JobSummary> {
+    return this.request(`/api/batch/${encodeURIComponent(id)}/resume`, { method: 'POST', body: {} });
+  }
+
   streamBatch(id: string): AsyncGenerator<JobStreamEvent> {
     return this.streamJob('batch', id);
   }
@@ -850,7 +1411,7 @@ export class PageGlean {
       if (summary.status === 'done') {
         return kind === 'crawl' ? this.crawlResults(id) : this.batchResults(id);
       }
-      if (summary.status === 'failed' || summary.status === 'cancelled') {
+      if (summary.status === 'failed' || summary.status === 'cancelled' || summary.status === 'paused') {
         throw new PageGleanError(
           summary.note ?? `The ${kind} job ended as ${summary.status} before it finished.`,
           'JOB_NOT_DONE',
