@@ -13,6 +13,10 @@ COPY package.json package-lock.json ./
 RUN npm ci
 COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
+# The build also minifies the playground assets into dist/public,
+# so the build stage needs the readable sources and the script.
+COPY public ./public
+COPY scripts/minifyPublic.mjs ./scripts/minifyPublic.mjs
 RUN npm run build
 
 FROM node:26-bookworm-slim
@@ -43,12 +47,14 @@ RUN python3 -m venv /opt/venv \
 # The install runs the Playwright driver through the image's own Node
 # (PLAYWRIGHT_NODEJS_PATH) instead of the Node binary bundled with the
 # Python package.
-RUN PLAYWRIGHT_NODEJS_PATH=/usr/local/bin/node /opt/venv/bin/playwright install chromium
+# Only the headless shell: the renderer in tools/ always launches
+# headless, and the full Chromium build carries a browser UI this
+# image never shows.
+RUN PLAYWRIGHT_NODEJS_PATH=/usr/local/bin/node /opt/venv/bin/playwright install --only-shell chromium
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build --chown=node:node /app/dist ./dist
-COPY --chown=node:node public ./public
 COPY --chown=node:node tools ./tools
 
 # The server and the browser helper run as the image's unprivileged node

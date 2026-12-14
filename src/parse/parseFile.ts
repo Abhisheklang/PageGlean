@@ -1,5 +1,4 @@
 import * as cheerio from 'cheerio';
-import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { extractContent } from '../clean/convert.js';
 import { ScrapeError } from '../guard/errors.js';
 import { markdownTable, parseDocx, parseXlsx } from './office.js';
@@ -278,9 +277,27 @@ function pdfPageToMarkdown(items: PdfItem[]): string {
   return out.join('\n').trim();
 }
 
+// pdfjs-dist is loaded on the first PDF, not at startup. Importing it
+// pulls in a native canvas binary, and every process (server, CLI and
+// MCP alike) paid that memory and startup cost even when no PDF was
+// ever parsed. The module is cached after the first load, so later
+// PDFs do not pay it again.
+let pdfjsModule: Promise<typeof import('pdfjs-dist/legacy/build/pdf.mjs')> | null = null;
+
+function loadPdfjs(): Promise<typeof import('pdfjs-dist/legacy/build/pdf.mjs')> {
+  pdfjsModule ??= import('pdfjs-dist/legacy/build/pdf.mjs').catch((error: unknown) => {
+    // A failed load is not cached: the next PDF tries again instead
+    // of inheriting this failure for the life of the process.
+    pdfjsModule = null;
+    throw error;
+  });
+  return pdfjsModule;
+}
+
 async function parsePdf(data: Buffer, hints: ParseHints): Promise<ParseOutcome> {
   let doc;
   try {
+    const { getDocument } = await loadPdfjs();
     // isEvalSupported off: parsed files are untrusted input, and the
     // text extraction below never needs pdf.js to evaluate code.
     doc = await getDocument({ data: new Uint8Array(data), verbosity: 0, isEvalSupported: false }).promise;

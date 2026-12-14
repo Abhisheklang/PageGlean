@@ -1,6 +1,8 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import compression from 'compression';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import type { AppConfig } from './config.js';
@@ -145,7 +147,7 @@ export function createApp(config: AppConfig): express.Express {
   });
   monitorService.start();
   const rateLimiter = new RateLimiter(config.rateLimitMax, config.rateLimitWindowMs);
-  const gate = new ConcurrencyGate(config.maxConcurrentScrapes);
+  const gate = new ConcurrencyGate(config.maxConcurrentScrapes, config.maxQueuedScrapes);
   const tiers = createTierLimits(config);
   const keyStore = new ApiKeyStore(path.resolve(config.dataDir));
   const sessions = new SessionStore();
@@ -177,6 +179,25 @@ export function createApp(config: AppConfig): express.Express {
   });
 
   app.use(securityHeaders);
+
+  // Gzip for text responses over 1 KB: the playground assets, the
+  // OpenAPI document and scrape results are mostly text and shrink
+  // to about a quarter of their size. The newline-delimited job
+  // stream is left alone so each finished page reaches the caller
+  // as it completes instead of waiting in a compression buffer.
+  // Key and admin answers are left alone too: they can carry a
+  // freshly minted key beside caller-chosen text, and compressed
+  // length is a side channel a secret should not sit next to.
+  app.use(
+    compression({
+      threshold: 1024,
+      filter: (request, response) =>
+        !request.path.endsWith('/stream') &&
+        !request.path.startsWith('/api/keys') &&
+        !request.path.startsWith('/api/admin') &&
+        compression.filter(request, response),
+    }),
+  );
 
   // The blocked-address tier. Once a source has spent its minute of
   // blocked attempts, every data endpoint answers 429 until the oldest
@@ -222,14 +243,31 @@ export function createApp(config: AppConfig): express.Express {
     smallJson(request, response, next);
   });
 
-  const publicDir = path.resolve(
-    path.dirname(fileURLToPath(import.meta.url)),
-    '..',
-    'public',
-  );
+  // The built server serves dist/public, where the build puts the
+  // minified playground assets; running from source serves the
+  // readable files in the repository's public folder.
+  const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+  const builtPublicDir = path.join(moduleDir, 'public');
+  const publicDir = existsSync(path.join(builtPublicDir, 'index.html'))
+    ? builtPublicDir
+    : path.resolve(moduleDir, '..', 'public');
   // cacheControl off so the header middleware's no-store on the page
-  // itself is not overwritten by the static sender.
-  app.use(express.static(publicDir, { index: 'index.html', cacheControl: false }));
+  // itself is not overwritten by the static sender. The assets the
+  // page loads get a short cache lifetime instead: they carry no
+  // version in their address, so five minutes is the trade between
+  // repeat visits re-downloading them and a deploy taking effect.
+  // The ETag still revalidates them after that.
+  app.use(
+    express.static(publicDir, {
+      index: 'index.html',
+      cacheControl: false,
+      setHeaders: (response, filePath) => {
+        if (!filePath.endsWith('.html')) {
+          response.setHeader('Cache-Control', 'public, max-age=300');
+        }
+      },
+    }),
+  );
 
   // Liveness only. Version and dependency detail are not served here;
   // callers learn nothing from this endpoint beyond "the process is up".
@@ -367,7 +405,7 @@ export function createApp(config: AppConfig): express.Express {
         return;
       }
       if (!rateLimitOrReply(rateLimiter, request, response)) return;
-      if (!gate.tryAcquire()) {
+      if (!(await gate.acquire(request.signal))) {
         response
           .status(429)
           .setHeader('Retry-After', '5')
@@ -412,11 +450,12 @@ export function createApp(config: AppConfig): express.Express {
       );
       return;
     }
-    if (!gate.tryAcquire()) {
+    if (!(await gate.acquire(request.signal))) {
       logEvent('warn', 'concurrency_limited', {
         requestId,
         path: request.path,
         active: gate.active,
+        queued: gate.queued,
         source: sourceKey(request),
       });
       response
@@ -521,8 +560,31 @@ export function createApp(config: AppConfig): express.Express {
 
   // The OpenAPI document for the whole API, built from the operation
   // table the coverage test checks against the registered routes.
-  app.get('/api/openapi.json', (_request: Request, response: Response) => {
-    response.json(buildOpenApiSpec());
+  // The document never changes while the server runs, so it is
+  // serialized once here and served with an ETag and a short cache
+  // lifetime; a caller holding the current copy gets a 304.
+  const openApiBody = JSON.stringify(buildOpenApiSpec());
+  // Weak, because the same document also goes out gzipped and the
+  // two encodings are different bytes for one meaning.
+  const openApiEtag = `W/"${createHash('sha256').update(openApiBody).digest('base64url').slice(0, 27)}"`;
+  app.get('/api/openapi.json', (request: Request, response: Response) => {
+    response.setHeader('Cache-Control', 'public, max-age=300');
+    response.setHeader('ETag', openApiEtag);
+    const presented = request.headers['if-none-match'];
+    const matches =
+      presented !== undefined &&
+      presented
+        .split(',')
+        .map((value) => value.trim().replace(/^W\//, ''))
+        .some((value) => value === openApiEtag.replace(/^W\//, '') || value === '*');
+    if (matches) {
+      response.status(304).end();
+      return;
+    }
+    response
+      .status(200)
+      .setHeader('Content-Type', 'application/json; charset=utf-8')
+      .send(openApiBody);
   });
 
   app.use((_request: Request, response: Response) => {

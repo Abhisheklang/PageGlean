@@ -117,7 +117,7 @@ export function registerBrowserRoutes(app: Express, deps: BrowserRoutesDeps): vo
       );
       return;
     }
-    if (!gate.tryAcquire()) {
+    if (!(await gate.acquire(request.signal))) {
       response
         .status(429)
         .setHeader('Retry-After', '5')

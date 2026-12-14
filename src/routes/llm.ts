@@ -112,11 +112,12 @@ export function registerLlmRoutes(app: Express, deps: LlmRoutesDeps): void {
     work: () => Promise<void>,
   ): Promise<void> => {
     if (!rateLimitOrReply(limiter, request, response)) return;
-    if (!gate.tryAcquire()) {
+    if (!(await gate.acquire(request.signal))) {
       logEvent('warn', 'concurrency_limited', {
         requestId: requestIdOf(response),
         path: request.path,
         active: gate.active,
+        queued: gate.queued,
         source: sourceKey(request),
       });
       response

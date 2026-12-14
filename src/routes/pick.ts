@@ -50,7 +50,7 @@ export function registerPickRoutes(app: Express, deps: PickRouteDeps): void {
     async (request: Request, response: Response, next: NextFunction) => {
       const requestId = requestIdOf(response);
       if (!rateLimitOrReply(deps.limiter, request, response)) return;
-      if (!deps.gate.tryAcquire()) {
+      if (!(await deps.gate.acquire(request.signal))) {
         logEvent('warn', 'concurrency_limited', {
           requestId,
           path: request.path,

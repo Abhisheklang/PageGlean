@@ -118,11 +118,12 @@ export function registerFileRoutes(app: Express, deps: FileRoutesDeps): void {
     express.raw({ type: () => true, limit: parseMaxBytes }),
     async (request: Request, response: Response, next) => {
       if (!rateLimitOrReply(limiter, request, response)) return;
-      if (!gate.tryAcquire()) {
+      if (!(await gate.acquire(request.signal))) {
         logEvent('warn', 'concurrency_limited', {
           requestId: requestIdOf(response),
           path: request.path,
           active: gate.active,
+          queued: gate.queued,
           source: sourceKey(request),
         });
         response

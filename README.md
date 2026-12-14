@@ -571,7 +571,7 @@ Prefix reading is for tools that can only fetch a URL: `GET /read/<address>` ans
 - PageGlean refuses to fetch private, loopback, link-local and other reserved network addresses, including the translated forms that hide an IPv4 address inside an IPv6 one, and it checks the address again after every redirect. This guard matters because a scraping tool fetches URLs that other people supply.
 - When it connects directly, it connects only to the addresses that passed that check. The hostname is still used for the Host header and for TLS, so certificates are verified against the real name, but a DNS answer that changes after the check is never used.
 - The browser renderer applies the same address policy to every request the browser makes: the starting page, redirects inside the browser, and subresources such as scripts and images.
-- Callers are limited as well: at most 8 scrapes run at once and at most 60 requests a minute are accepted from one source address. Past either limit the API answers 429 with a Retry-After header.
+- Callers are limited as well: at most 8 scrapes run at once, with up to 32 more waiting in line for a slot, and at most 60 requests a minute are accepted from one source address. Past either limit the API answers 429 with a Retry-After header.
 - Three tighter limits sit on top of that, each per source and per minute, because the traffic they count is the traffic that costs or endangers the server most: requests that hit a blocked address (PAGEGLEAN_BLOCKED_LIMIT_MAX, default 10), browser-rendered scrapes (PAGEGLEAN_BROWSER_LIMIT_MAX, default 10), and failed API key presentations (PAGEGLEAN_AUTH_FAIL_LIMIT_MAX, default 20). Ordinary successful traffic is not counted against any of the three. Past a tier limit the API answers 429 for that kind of traffic until the minute turns.
 - The crawl, map, batch, search, extract, compare, monitor and schedule endpoints fetch through the same guarded fetcher as a single scrape. There is no second, unguarded path to the network for them to fall back on. Extraction from a stored snapshot fetches nothing at all.
 - It reads each site's robots.txt and refuses paths the site disallows for its user agent.
@@ -591,7 +591,8 @@ All configuration is through environment variables.
 | `PAGEGLEAN_MIN_TEXT_CHARS` | `200` | Extracted text shorter than this triggers a browser render. |
 | `PAGEGLEAN_FETCH_TIMEOUT_MS` | `20000` | Total time budget for one fetch, including every redirect and the body download, in milliseconds. |
 | `PAGEGLEAN_BROWSER_TIMEOUT_MS` | `30000` | Timeout for one browser render, in milliseconds. |
-| `PAGEGLEAN_MAX_CONCURRENT_SCRAPES` | `8` | How many scrapes may run at the same time. Requests past the cap get a 429. |
+| `PAGEGLEAN_MAX_CONCURRENT_SCRAPES` | `8` | How many scrapes may run at the same time. Requests past the cap wait in line (see the next row). |
+| `PAGEGLEAN_MAX_QUEUED_SCRAPES` | `32` | How many requests may wait for a scrape slot. A request that arrives when the line is full, or waits more than 30 seconds, gets a 429. Set to `0` to refuse past the cap at once. |
 | `PAGEGLEAN_RATE_LIMIT_MAX` | `60` | Requests accepted from one source address inside the rate window. Requests past the limit get a 429. |
 | `PAGEGLEAN_RATE_LIMIT_WINDOW_MS` | `60000` | The rate window length, in milliseconds. |
 | `PAGEGLEAN_RENDERER_PYTHON` | `python3` | Python executable used for the browser render helper. |

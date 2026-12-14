@@ -50,7 +50,7 @@ export function registerSpeechRoutes(app: Express, deps: SpeechRoutesDeps): void
 
   app.post('/api/speech', async (request: Request, response: Response, next) => {
     if (!rateLimitOrReply(limiter, request, response)) return;
-    if (!gate.tryAcquire()) {
+    if (!(await gate.acquire(request.signal))) {
       logEvent('warn', 'concurrency_limited', {
         requestId: requestIdOf(response),
         path: request.path,

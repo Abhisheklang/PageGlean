@@ -148,11 +148,12 @@ export function registerDiscoveryRoutes(app: Express, deps: DiscoveryRoutesDeps)
     response: Response,
     work: () => Promise<void>,
   ): Promise<void> => {
-    if (!gate.tryAcquire()) {
+    if (!(await gate.acquire(request.signal))) {
       logEvent('warn', 'concurrency_limited', {
         requestId: requestIdOf(response),
         path: request.path,
         active: gate.active,
+        queued: gate.queued,
         source: sourceKey(request),
       });
       response

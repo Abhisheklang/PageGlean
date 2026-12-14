@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { AppConfig } from '../config.js';
-import { collectLinkAnchors, extractContent, type ExtractedContent } from '../clean/convert.js';
+import { extractContent, type ExtractedContent } from '../clean/convert.js';
 import {
   EMBEDDINGS_NOT_CONFIGURED_MESSAGE,
   EmbeddingsError,
@@ -1265,7 +1265,7 @@ export class ScrapeService {
     const internal: ScrapeInternal = {
       result,
       html: rawHtml,
-      linkAnchors: collectLinkAnchors(rawHtml, finalUrl),
+      linkAnchors: content.linkAnchors,
     };
     if (cacheable && status >= 200 && status < 400 && !block) {
       this.cache.set(cacheKey, {
