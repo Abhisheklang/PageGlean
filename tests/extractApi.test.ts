@@ -52,7 +52,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await app.close();
   await fixtures.close();
-  await rm(dataDir, { recursive: true, force: true });
+  await rm(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 describe('POST /api/extract', () => {
@@ -170,7 +170,7 @@ describe('extraction from snapshots', () => {
       expect(alias.json.data.sku).toBe('TB-2041');
     } finally {
       await ownApp.close();
-      await rm(ownDir, { recursive: true, force: true });
+      await rm(ownDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
 
