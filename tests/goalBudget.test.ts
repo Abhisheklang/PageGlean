@@ -1,3 +1,6 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { goalTerms, relevanceScore } from '../src/crawl/crawler.js';
 import { startFixtureServer, type FixtureServer } from './fixtureServer.js';
@@ -8,7 +11,12 @@ let app: RunningApp;
 
 beforeAll(async () => {
   fixtures = await startFixtureServer();
-  app = await listenApp(testConfig({ allowPrivateAddresses: true }));
+  app = await listenApp(
+    testConfig({
+      allowPrivateAddresses: true,
+      dataDir: mkdtempSync(path.join(tmpdir(), 'pageglean-goal-')),
+    }),
+  );
 });
 
 afterAll(async () => {

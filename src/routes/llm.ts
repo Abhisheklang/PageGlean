@@ -1,6 +1,7 @@
 import type { Express, Request, Response } from 'express';
 import { z } from 'zod';
 import type { AppConfig } from '../config.js';
+import { schemaFromExample } from '../extract/fromExample.js';
 import { inferSchemaFromHtml } from '../extract/infer.js';
 import { ExtractService } from '../extract/service.js';
 import { parseExtractionSchema } from '../extract/schema.js';
@@ -48,6 +49,10 @@ const inferRequest = z
   .object({
     url: urlField.optional(),
     snapshotId: z.string().min(1, 'The snapshotId field is empty.').optional(),
+    // Raw HTML to infer from, or one example record to read a schema
+    // off. Exactly one input of the four.
+    html: z.string().min(1, 'The html field is empty.').max(10 * 1024 * 1024).optional(),
+    example: z.unknown().optional(),
     model: modelField,
   })
   .strict();
@@ -140,12 +145,20 @@ export function registerLlmRoutes(app: Express, deps: LlmRoutesDeps): void {
         if (!parsed.success) {
           throw new ScrapeError('INVALID_REQUEST', describeIssues(parsed.error));
         }
-        const { url, snapshotId, model } = parsed.data;
-        if ((url === undefined) === (snapshotId === undefined)) {
+        const { url, snapshotId, html: rawHtml, example, model } = parsed.data;
+        const inputs = [url, snapshotId, rawHtml, example].filter((value) => value !== undefined);
+        if (inputs.length !== 1) {
           throw new ScrapeError(
             'INVALID_REQUEST',
-            'Send exactly one of url (infer from a live page) or snapshotId (infer from a stored snapshot).',
+            'Send exactly one of url (infer from a live page), snapshotId (infer from a stored snapshot), html (infer from raw HTML) or example (read a schema off one example record).',
           );
+        }
+        if (example !== undefined) {
+          // The example route is deterministic and needs no page and
+          // no model: the schema is read off the record itself.
+          const schema = schemaFromExample(example);
+          response.json({ schema, schemaSource: 'deterministic', warnings: [] });
+          return;
         }
         if (model !== undefined && !llmConfigured(config)) {
           throw new ScrapeError('MODEL_NOT_CONFIGURED', MODEL_NOT_CONFIGURED_MESSAGE);
@@ -153,7 +166,12 @@ export function registerLlmRoutes(app: Express, deps: LlmRoutesDeps): void {
         let html: string;
         let title: string | null;
         let source: Record<string, string>;
-        if (url) {
+        if (rawHtml !== undefined) {
+          html = rawHtml;
+          const titleMatch = /<title[^>]*>([^<]*)<\/title>/i.exec(rawHtml);
+          title = titleMatch ? (titleMatch[1] as string).trim() || null : null;
+          source = { source: 'raw-html' };
+        } else if (url) {
           const internal = await scrapeService.scrapeInternal(url, {
             ownerKeyId: callerOf(response).keyId,
           });
@@ -206,7 +224,7 @@ export function registerLlmRoutes(app: Express, deps: LlmRoutesDeps): void {
     }
   });
   app.all('/api/infer-schema', (request: Request, response: Response) =>
-    methodNotAllowed(request, response, 'POST', 'Send a JSON body with a url or snapshotId.'),
+    methodNotAllowed(request, response, 'POST', 'Send a JSON body with a url, snapshotId, html or example.'),
   );
 
   app.post('/api/ask', async (request: Request, response: Response, next) => {

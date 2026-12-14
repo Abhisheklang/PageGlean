@@ -157,9 +157,11 @@ const ROUTE_SCOPES: Array<{ pattern: RegExp; scope: KeyScope }> = [
   { pattern: /^\/api\/map$/, scope: 'map' },
   { pattern: /^\/api\/search$/, scope: 'search' },
   { pattern: /^\/api\/parse$/, scope: 'parse' },
+  { pattern: /^\/api\/speech$/, scope: 'scrape' },
   { pattern: /^\/api\/monitors(\/.*)?$/, scope: 'scrape' },
   { pattern: /^\/api\/schedules(\/.*)?$/, scope: 'scrape' },
   { pattern: /^\/api\/jobs$/, scope: 'scrape' },
+  { pattern: /^\/api\/browser(\/.*)?$/, scope: 'scrape' },
   { pattern: /^\/api\/config\/summary$/, scope: 'scrape' },
 ];
 

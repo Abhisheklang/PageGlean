@@ -209,6 +209,9 @@ export class MonitorService {
         const submitted = this.deps.jobRunner.submit(job, async (running) => {
           await runCrawl(running, this.deps.scrapeService, this.deps.config, schedule.url, {
             ...crawlOptions,
+            // The operator cap binds scheduled crawls the same way
+            // it binds crawls started over the API.
+            maxPages: Math.min(crawlOptions.maxPages, this.deps.config.crawlMaxPages),
           });
           await this.deps.store.updateSchedule(scheduleId, {
             lastDigest:

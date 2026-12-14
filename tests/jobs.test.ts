@@ -127,9 +127,10 @@ describe('crawl jobs', () => {
   it('rejects bad crawl bodies', async () => {
     const tooMany = await postJson(app.baseUrl, '/api/crawl', {
       url: site('/site/'),
-      maxPages: 101,
+      maxPages: 1001,
     });
     expect(tooMany.status).toBe(400);
+    expect(tooMany.json.error.message).toContain('1000');
     const extra = await postJson(app.baseUrl, '/api/crawl', {
       url: site('/site/'),
       allowPrivate: true,
@@ -160,10 +161,10 @@ describe('batch jobs', () => {
     const empty = await postJson(app.baseUrl, '/api/batch', { urls: [] });
     expect(empty.status).toBe(400);
     const long = await postJson(app.baseUrl, '/api/batch', {
-      urls: Array.from({ length: 51 }, (_, i) => `https://example.com/${i}`),
+      urls: Array.from({ length: 501 }, (_, i) => `https://example.com/${i}`),
     });
     expect(long.status).toBe(400);
-    expect(long.json.error.message).toContain('50');
+    expect(long.json.error.message).toContain('500');
   });
 
   it('cancels a running batch', async () => {

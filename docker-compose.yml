@@ -1,3 +1,6 @@
+# Builds for the host architecture. For a multi-arch image, build
+# with buildx instead: docker buildx build --platform
+# linux/amd64,linux/arm64 . (see the Dockerfile header).
 services:
   pageglean:
     build: .

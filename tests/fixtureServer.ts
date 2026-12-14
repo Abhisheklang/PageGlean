@@ -237,6 +237,73 @@ export function startFixtureServer(options: FixtureOptions = {}): Promise<Fixtur
       response.end();
       return;
     }
+    if (path === '/about' || path === '/pricing') {
+      response.writeHead(200, { 'content-type': 'text/html' });
+      response.end(
+        `<!doctype html><html><head><title>Fixture ${path.slice(1)}</title></head><body><main><h1>Fixture ${path.slice(1)} page</h1><p>${'A common path page for the mapping and seeding tests. '.repeat(8)}</p></main></body></html>`,
+      );
+      return;
+    }
+    if (path === '/feed.xml') {
+      response.writeHead(200, { 'content-type': 'application/rss+xml' });
+      response.end(
+        `<?xml version="1.0"?><rss version="2.0"><channel><title>Fixture feed</title>` +
+          `<item><title>Article</title><link>${selfBase}/article</link></item>` +
+          `<item><title>Table</title><link>${selfBase}/table</link></item>` +
+          `</channel></rss>`,
+      );
+      return;
+    }
+    if (path === '/capture') {
+      // A tall page for full-page screenshots, with console output, a
+      // download link, and a marker that reports whether local
+      // storage already held a value when the page loaded, so profile
+      // persistence can be checked from the rendered HTML.
+      response.writeHead(200, { 'content-type': 'text/html' });
+      response.end(
+        `<!doctype html><html><head><title>Capture fixture</title>` +
+          `<link rel="alternate" type="application/rss+xml" href="/feed.xml"></head><body>` +
+          `<main><h1>Capture fixture</h1><p id="profile-marker">profile:unknown</p>` +
+          `<a id="dl-report" href="/files/report.txt" download>Download the report</a>` +
+          `<a id="dl-exe" href="/files/evil.exe" download>Download the program</a>` +
+          `<a id="dl-big" href="/files/big.txt" download>Download the big file</a>` +
+          `<div style="height:2400px;background:linear-gradient(#ffffff,#88aaff)"></div>` +
+          `<p>Bottom of the capture fixture.</p></main>` +
+          `<script>` +
+          `console.log('capture fixture ready');` +
+          `console.warn('capture fixture warning');` +
+          `var seen = localStorage.getItem('pageglean-fixture');` +
+          `document.getElementById('profile-marker').textContent = 'profile:' + (seen ? 'returning' : 'new');` +
+          `localStorage.setItem('pageglean-fixture', '1');` +
+          `document.cookie = 'fixture-session=abc; path=/';` +
+          `</script></body></html>`,
+      );
+      return;
+    }
+    if (path === '/files/report.txt') {
+      response.writeHead(200, {
+        'content-type': 'text/plain',
+        'content-disposition': 'attachment; filename="report.txt"',
+      });
+      response.end('Fixture report contents.\n');
+      return;
+    }
+    if (path === '/files/evil.exe') {
+      response.writeHead(200, {
+        'content-type': 'application/octet-stream',
+        'content-disposition': 'attachment; filename="evil.exe"',
+      });
+      response.end('not really a program');
+      return;
+    }
+    if (path === '/files/big.txt') {
+      response.writeHead(200, {
+        'content-type': 'text/plain',
+        'content-disposition': 'attachment; filename="big.txt"',
+      });
+      response.end('x'.repeat(200_000));
+      return;
+    }
     response.writeHead(404, { 'content-type': 'text/plain' });
     response.end('no such fixture page');
   });

@@ -8,6 +8,8 @@ import {
   type EmbeddingsBlock,
 } from '../embeddings/client.js';
 import { ScrapeError } from '../guard/errors.js';
+import { fillMissingWithLlm, type ExtractionMode, type LlmFillResult } from '../llm/fill.js';
+import { extractContacts, type Contacts } from './contacts.js';
 import { renderWithBrowser } from '../render/browserEngine.js';
 import type { CitationSource, ScrapeService } from '../scrape/service.js';
 import type { SnapshotStore } from '../snapshots/store.js';
@@ -48,6 +50,17 @@ export interface ExtractOptions {
   // it: the caller's override when one was given, otherwise the
   // configured model.
   modelUsed?: string;
+  // 'deterministic' (the default) never calls a model for values.
+  // 'llm-filled' is the explicit opt-in: fields the deterministic
+  // engine left missing are offered to the configured model, and
+  // each value it supplies is marked 'llm-filled' in fieldSources.
+  mode?: ExtractionMode;
+  // The model for LLM-filled mode, and a caller key for this request
+  // (sent only to the operator's configured endpoint).
+  llmModel?: string;
+  llmApiKey?: string;
+  // Also return the page's published contacts and social links.
+  collectContacts?: boolean;
 }
 
 export interface ExtractResult {
@@ -73,6 +86,15 @@ export interface ExtractResult {
   schemaSource?: 'deterministic' | 'provider';
   providerUsage?: { promptTokens: number; completionTokens: number; totalTokens: number };
   modelUsed?: string;
+  // Which extraction mode produced the values. Always present, so a
+  // result never leaves the reader guessing whether a model filled
+  // any field.
+  extractionMode: ExtractionMode;
+  // Set in LLM-filled mode: the fields the model filled, the model
+  // that served it, and its token counts when reported.
+  llmFill?: LlmFillResult;
+  // Set when collectContacts was asked for.
+  contacts?: Contacts;
   warnings: string[];
 }
 
@@ -192,7 +214,7 @@ export class ExtractService {
   }
 
   private async finish(
-    base: Omit<ExtractResult, 'verified' | 'sources' | 'citations' | 'embeddings'> & {
+    base: Omit<ExtractResult, 'verified' | 'sources' | 'citations' | 'embeddings' | 'extractionMode' | 'llmFill' | 'contacts'> & {
       title: string | null;
       fetchedAt: string;
     },
@@ -200,9 +222,38 @@ export class ExtractService {
     options: ExtractOptions,
     verifyUrl: string,
     sourceMarkdown?: string,
+    sourceHtml?: string,
   ): Promise<ExtractResult> {
     const { title, fetchedAt, ...rest } = base;
-    const result: ExtractResult = { ...rest };
+    const result: ExtractResult = { ...rest, extractionMode: options.mode ?? 'deterministic' };
+    if (options.mode === 'llm-filled') {
+      // The opt-in mode. A missing provider or a failed call is an
+      // error the caller sees, not a quiet deterministic result
+      // wearing an LLM label; fillMissingWithLlm throws for both.
+      const outcome: ExtractionOutcome = {
+        data: result.data,
+        fieldSources: result.fieldSources,
+        missing: result.missing,
+        selectors: {},
+      };
+      const fill = await fillMissingWithLlm(this.config, sourceHtml ?? '', schema, outcome, {
+        model: options.llmModel,
+        callerApiKey: options.llmApiKey,
+      });
+      result.data = outcome.data;
+      result.fieldSources = outcome.fieldSources;
+      result.missing = outcome.missing;
+      result.llmFill = fill;
+      result.warnings.push(...fill.warnings);
+      if (fill.fields.length > 0) {
+        result.warnings.push(
+          `LLM-filled mode: ${fill.fields.join(', ')} ${fill.fields.length === 1 ? 'was' : 'were'} filled by the language model (${fill.model}), not read deterministically from the page. Those fields are marked llm-filled in fieldSources.`,
+        );
+      }
+    }
+    if (options.collectContacts && sourceHtml !== undefined) {
+      result.contacts = extractContacts(sourceHtml, verifyUrl);
+    }
     if (options.schemaSource) {
       result.schemaSource = options.schemaSource;
       if (options.providerUsage) result.providerUsage = options.providerUsage;
@@ -273,7 +324,7 @@ export class ExtractService {
       ...(recipeActions ? { actions: recipeActions } : {}),
       ownerKeyId: options.ownerKeyId ?? null,
     });
-    const outcome = extractFromHtml(internal.html, schema);
+    const outcome = extractFromHtml(internal.html, schema, internal.result.finalUrl);
     const { recipeUsed, recipeHealed } = await this.applyRecipe(
       internal.html,
       internal.result.finalUrl,
@@ -307,6 +358,7 @@ export class ExtractService {
       options,
       internal.result.finalUrl,
       internal.result.markdown,
+      internal.html,
     );
   }
 
@@ -335,7 +387,7 @@ export class ExtractService {
         404,
       );
     }
-    const outcome = extractFromHtml(stored.html, schema);
+    const outcome = extractFromHtml(stored.html, schema, stored.meta.url);
     const { recipeUsed, recipeHealed } = await this.applyRecipe(
       stored.html,
       stored.meta.url,
@@ -361,6 +413,40 @@ export class ExtractService {
       options,
       stored.meta.url,
       stored.markdown,
+      stored.html,
+    );
+  }
+
+  // Extraction over raw HTML the caller already holds. Nothing is
+  // fetched and no snapshot is stored: the markup is the whole input.
+  // baseUrl, when given, is the address the markup came from, used to
+  // resolve relative links in contact collection.
+  async extractFromHtmlInput(
+    html: string,
+    schema: ExtractionSchema,
+    options: ExtractOptions = {},
+    baseUrl = '',
+  ): Promise<ExtractResult> {
+    const outcome = extractFromHtml(html, schema, baseUrl);
+    const titleMatch = /<title[^>]*>([^<]*)<\/title>/i.exec(html);
+    return this.finish(
+      {
+        url: baseUrl || 'raw-html',
+        data: outcome.data,
+        fieldSources: outcome.fieldSources,
+        missing: outcome.missing,
+        qualityScore: null,
+        recipeUsed: false,
+        recipeHealed: [],
+        warnings: [],
+        title: titleMatch ? collapse(titleMatch[1] as string) || null : null,
+        fetchedAt: new Date().toISOString(),
+      },
+      schema,
+      options,
+      baseUrl,
+      undefined,
+      html,
     );
   }
 

@@ -29,10 +29,43 @@ const mapRequest = z
       .number()
       .int('limit must be a whole number.')
       .min(1, 'limit must be at least 1.')
-      .max(5000, 'limit can be at most 5000.')
+      .max(10_000, 'limit can be at most 10000.')
       .default(1000),
+    // Which discovery sources run. Sitemap, robots-declared sitemaps
+    // and the link walk run by default; common-path probing, feeds
+    // and certificate transparency are opt-in.
+    sources: z
+      .object({
+        sitemap: z.boolean().optional(),
+        robots: z.boolean().optional(),
+        walk: z.boolean().optional(),
+        commonPaths: z.boolean().optional(),
+        feeds: z.boolean().optional(),
+        certificateTransparency: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
+    maxDepth: z
+      .number()
+      .int('maxDepth must be a whole number.')
+      .min(0, 'maxDepth can be 0 at the lowest, which walks only the seed page.')
+      .max(5, 'maxDepth can be at most 5.')
+      .optional(),
+    maxWalkPages: z
+      .number()
+      .int('maxWalkPages must be a whole number.')
+      .min(1, 'maxWalkPages must be at least 1.')
+      .max(1000, 'maxWalkPages can be at most 1000.')
+      .optional(),
+    includeSubdomains: z.boolean().optional(),
   })
   .strict();
+
+const hostname = z
+  .string()
+  .min(1, 'A site filter is empty. Send a host name like example.com.')
+  .max(253, 'A site filter is longer than a host name can be.')
+  .regex(/^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/, 'A site filter must be a host name like example.com, without a scheme or path.');
 
 const searchRequest = z
   .object({
@@ -44,10 +77,59 @@ const searchRequest = z
       .number()
       .int('limit must be a whole number.')
       .min(1, 'limit must be at least 1.')
-      .max(10, 'limit can be at most 10. Search returns full page content, so results are kept few on purpose.')
+      .max(50, 'limit can be at most 50, and at most 10 when full page content is returned.')
       .default(5),
+    // Which source answers. 'auto' (the default) takes the first
+    // operator-configured provider key, else the public Bing page.
+    // A caller key in apiKey belongs to the named provider and is
+    // sent only to that provider.
+    provider: z.enum(['auto', 'bing', 'brave', 'tavily', 'exa']).optional(),
+    apiKey: z
+      .string()
+      .min(1, 'The apiKey field is empty. Send the provider key or leave the field out.')
+      .max(500, 'The apiKey is longer than 500 characters.')
+      .optional(),
+    mode: z.enum(['web', 'news', 'images']).optional(),
+    site: hostname.optional(),
+    excludeSites: z.array(hostname).max(20).optional(),
+    language: z
+      .string()
+      .regex(/^[A-Za-z]{2,3}(-[A-Za-z]{2,4})?$/, 'language must be a language code like en, de or pt-BR.')
+      .optional(),
+    country: z
+      .string()
+      .regex(/^[A-Za-z]{2}$/, 'country must be a two-letter country code like US or DE.')
+      .optional(),
+    dateFrom: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'dateFrom must be a date like 2026-01-31.')
+      .optional(),
+    dateTo: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'dateTo must be a date like 2026-01-31.')
+      .optional(),
+    freshness: z.enum(['day', 'week', 'month', 'year']).optional(),
+    // Return the hits with snippets and favicons only, without
+    // scraping each result page.
+    snippetOnly: z.boolean().optional(),
+    includeFavicons: z.boolean().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((request, ctx) => {
+    if (!request.snippetOnly && request.limit > 10) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          'limit can be at most 10 when full page content is returned. Send snippetOnly true for up to 50 hits without page content.',
+      });
+    }
+    if (request.dateFrom && request.dateTo && request.dateFrom > request.dateTo) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'dateFrom is after dateTo. Swap them or widen the range.',
+      });
+    }
+  });
 
 export interface DiscoveryRoutesDeps {
   mapService: MapService;
@@ -100,7 +182,8 @@ export function registerDiscoveryRoutes(app: Express, deps: DiscoveryRoutesDeps)
         if (!parsed.success) {
           throw new ScrapeError('INVALID_REQUEST', describeIssues(parsed.error));
         }
-        const outcome = await mapService.map(parsed.data.url, parsed.data.limit);
+        const { url, limit, ...mapOptions } = parsed.data;
+        const outcome = await mapService.map(url, limit, mapOptions);
         response.json(outcome);
       });
     } catch (error) {
@@ -119,7 +202,8 @@ export function registerDiscoveryRoutes(app: Express, deps: DiscoveryRoutesDeps)
         if (!parsed.success) {
           throw new ScrapeError('INVALID_REQUEST', describeIssues(parsed.error));
         }
-        const outcome = await searchService.search(parsed.data.query, parsed.data.limit, callerOf(response).keyId);
+        const { query, limit, ...options } = parsed.data;
+        const outcome = await searchService.search(query, limit, callerOf(response).keyId, options);
         response.json(outcome);
       });
     } catch (error) {

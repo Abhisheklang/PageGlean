@@ -61,13 +61,13 @@ try {
 
 ## Methods
 
-Server and spec: `health`, `openapi`, `configSummary`, `jobs`.
+Server and spec: `health`, `metrics`, `read`, `openapi`, `configSummary`, `jobs`.
 
-Reading pages: `scrape`, `extract`, `pickPreview`, `compare`, `inferSchema`, `ask`, `entities`, `map`, `search`, `parse`.
+Reading pages: `scrape`, `extract`, `pickPreview`, `compare`, `inferSchema`, `ask`, `entities`, `map`, `search`, `parse`, `parseRemote`, `speech`, `browserCapture`, `createBrowserProfile`, `listBrowserProfiles`, `getBrowserProfile`, `deleteBrowserProfile`.
 
-Crawls: `startCrawl`, `getCrawl`, `crawlResults`, `streamCrawl`, `waitForCrawl`, `cancelCrawl`.
+Crawls: `startCrawl`, `getCrawl`, `crawlResults`, `streamCrawl`, `waitForCrawl`, `cancelCrawl`, `pauseCrawl`, `resumeCrawl`, `crawlScript`.
 
-Batches: `startBatch`, `getBatch`, `batchResults`, `streamBatch`, `waitForBatch`, `cancelBatch`.
+Batches: `startBatch`, `getBatch`, `batchResults`, `streamBatch`, `waitForBatch`, `cancelBatch`, `pauseBatch`, `resumeBatch`.
 
 Snapshots: `listSnapshots`, `getSnapshot`, `getSnapshotHtml`, `reextractSnapshot`.
 
@@ -83,7 +83,17 @@ Keys (admin token): `createKey`, `listKeys`, `keyUsage`, `revokeKey`, `rotateKey
 
 Admin session: `createAdminSession`, `getAdminSession`, `deleteAdminSession`.
 
-Every operation in the API has a method above: 52 operations, 52 methods, plus the two polling helpers `waitForCrawl` and `waitForBatch`.
+Every operation in the API has a method above: 65 operations, 65 methods, plus the polling helpers `waitForCrawl` and `waitForBatch`, `scrapeWithPreset`, and `summarizeUsage`.
+
+## Presets and token accounting
+
+`client.scrapeWithPreset(url, 'agent')` sends one of the four named presets (`reader`, `index`, `research`, `agent`); `SCRAPE_PRESETS` lists what each one fills in. Options set alongside the preset win over the preset's values. Scrape options also carry the page controls (headers, cookies, selectors, user agent, locale, timezone, wait-for, viewport, script with its opt-in, iframes and shadow DOM) and output shaping (format, fit markdown, chunking, token budget, retention, markdown style), retry, proxies, the CAPTCHA hook and cache controls, typed as the API accepts them.
+
+`summarizeUsage(results, pricePerThousandTokens?)` adds up the token numbers results already carry: estimated markdown tokens, raw HTML estimates, and provider-reported language model tokens. A cost figure appears only when a price is supplied, as an estimate at that price.
+
+`client.speech(text, options)` returns the audio bytes with the content type, model and voice; when no speech endpoint is configured on the server it throws a `PageGleanError` with code `SPEECH_NOT_CONFIGURED` and status 501. `client.crawlScript(id)` returns the standalone scraper script for a crawl job as text.
+
+A Python client with the same shape lives in `sdk/python/` in the repository.
 
 ## Development
 

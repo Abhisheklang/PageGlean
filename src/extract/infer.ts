@@ -76,6 +76,30 @@ function specFromValue(value: unknown, depth: number): FieldSpec | null {
   const scalar = scalarFromValue(value);
   if (scalar) return { type: scalar };
   if (Array.isArray(value)) {
+    const objects = value.filter(
+      (item): item is Record<string, unknown> =>
+        item !== null && typeof item === 'object' && !Array.isArray(item),
+    );
+    if (objects.length > 0 && objects.length === value.length && depth < 4) {
+      // A list of records: the object fields are the union of the
+      // records' keys, each typed from the first record carrying it.
+      const fields: Record<string, FieldSpec> = {};
+      const seen = new Set<string>();
+      for (const object of objects) {
+        for (const [key, inner] of Object.entries(object)) {
+          if (key.startsWith('@')) continue;
+          const name = fieldNameFrom(key);
+          if (!name || seen.has(normKey(name))) continue;
+          const spec = specFromValue(inner, depth + 1);
+          if (!spec) continue;
+          seen.add(normKey(name));
+          fields[name] = spec;
+        }
+      }
+      if (Object.keys(fields).length > 0) {
+        return { type: 'array', items: { type: 'object', fields } };
+      }
+    }
     for (const item of value) {
       const itemScalar = scalarFromValue(item);
       if (itemScalar) return { type: 'array', items: { type: itemScalar } };

@@ -15,6 +15,8 @@ site, drives the playground in Chromium at 1280x860, and writes:
                         finished extraction under it
   playground-scrape.mp4 a recording of one scrape being run
 
+Six screenshots and one recording: the set the README carries.
+
 Every capture is of the running application; nothing is mocked up.
 The first visit in each browser shows the welcome tour, which the
 captures skip the way a returning user would not see it. The video

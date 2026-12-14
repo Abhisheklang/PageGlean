@@ -81,6 +81,11 @@ export async function chatComplete(
   messages: ChatMessage[],
   fetchFn: FetchFn = fetch as unknown as FetchFn,
   modelOverride?: string,
+  // A caller-supplied key for this one request. It replaces the
+  // operator's key on the operator's own endpoint; the endpoint is
+  // never the caller's choice, so a caller key cannot aim the server
+  // at an internal address.
+  callerApiKey?: string,
 ): Promise<ChatResult> {
   const settings = config.llm;
   if (!settings) {
@@ -95,7 +100,7 @@ export async function chatComplete(
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        authorization: `Bearer ${settings.apiKey}`,
+        authorization: `Bearer ${callerApiKey ?? settings.apiKey}`,
       },
       body: JSON.stringify({ model, messages, temperature: 0 }),
       signal: AbortSignal.timeout(config.webhookTimeoutMs * 4),
