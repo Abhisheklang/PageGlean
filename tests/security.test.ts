@@ -216,12 +216,13 @@ describe('inbound limits', () => {
     }
   });
 
-  it('caps concurrent scrapes and answers 429 past the cap', async () => {
+  it('caps concurrent scrapes and answers 429 past the cap when the queue is off', async () => {
     const app = await startApp({
       ...loadConfig({}),
       allowPrivateAddresses: true,
       hostMinIntervalMs: 0,
       maxConcurrentScrapes: 2,
+      maxQueuedScrapes: 0,
       rateLimitMax: 1000,
       fetchTimeoutMs: 10000,
     });
@@ -237,6 +238,32 @@ describe('inbound limits', () => {
       // while the first two are still in flight.
       expect(statuses.filter((s) => s === 200)).toHaveLength(2);
       expect(statuses.filter((s) => s === 429)).toHaveLength(4);
+      expect(fixture.stats.slowMaxConcurrent).toBeLessThanOrEqual(Math.max(2, before));
+    } finally {
+      await stopApp(app);
+    }
+  });
+
+  it('queues scrapes past the cap instead of refusing them', async () => {
+    const app = await startApp({
+      ...loadConfig({}),
+      allowPrivateAddresses: true,
+      hostMinIntervalMs: 0,
+      maxConcurrentScrapes: 2,
+      maxQueuedScrapes: 4,
+      rateLimitMax: 1000,
+      fetchTimeoutMs: 10000,
+    });
+    try {
+      const before = fixture.stats.slowMaxConcurrent;
+      const results = await Promise.all(
+        Array.from({ length: 6 }, () =>
+          post(app.baseUrl, { url: `${fixture.baseUrl}/slow?ms=600` }),
+        ),
+      );
+      // Two run at once and four wait in line; all six finish, and
+      // the fixture never saw more than the cap at the same time.
+      expect(results.map((r) => r.status)).toEqual([200, 200, 200, 200, 200, 200]);
       expect(fixture.stats.slowMaxConcurrent).toBeLessThanOrEqual(Math.max(2, before));
     } finally {
       await stopApp(app);

@@ -62,6 +62,7 @@ export interface AppConfig {
   maxRedirects: number;
   maxBodyBytes: number;
   maxConcurrentScrapes: number;
+  maxQueuedScrapes: number;
   rateLimitMax: number;
   rateLimitWindowMs: number;
   maxConcurrentJobs: number;
@@ -391,6 +392,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     maxRedirects: 5,
     maxBodyBytes: 10 * 1024 * 1024,
     maxConcurrentScrapes: readInt(env, 'PAGEGLEAN_MAX_CONCURRENT_SCRAPES', 8, 1, 1000),
+    maxQueuedScrapes: readInt(env, 'PAGEGLEAN_MAX_QUEUED_SCRAPES', 32, 0, 10_000),
     rateLimitMax: readInt(env, 'PAGEGLEAN_RATE_LIMIT_MAX', 60, 1, 1_000_000),
     rateLimitWindowMs: readInt(env, 'PAGEGLEAN_RATE_LIMIT_WINDOW_MS', 60_000, 100, 3_600_000),
     maxConcurrentJobs: readInt(env, 'PAGEGLEAN_MAX_CONCURRENT_JOBS', 2, 1, 100),

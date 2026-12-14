@@ -8,6 +8,12 @@ export interface ExtractedContent {
   description: string | null;
   markdown: string;
   links: string[];
+  // The anchor text of each link, keyed by absolute URL, first
+  // occurrence winning. Collected in the same pass as links, from
+  // the one parse of the page; the crawler uses these to judge how
+  // relevant a discovered link looks for a caller's goal before the
+  // linked page itself is fetched.
+  linkAnchors: Map<string, string>;
   textLength: number;
   linkDensity: number;
   // Notes about caller controls that could not be applied as asked:
@@ -111,30 +117,17 @@ function collapseWhitespace(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
-function collectLinks($: cheerio.CheerioAPI, baseUrl: string): string[] {
+// One pass over the page's links collects both the link list (the
+// first 500 distinct addresses, as the result reports them) and the
+// anchor text for those addresses. This used to be two
+// passes over two parses of the same HTML; on a large page the
+// second parse was a quarter of the scrape time.
+function collectLinks(
+  $: cheerio.CheerioAPI,
+  baseUrl: string,
+): { links: string[]; linkAnchors: Map<string, string> } {
   const seen = new Set<string>();
-  $('a[href]').each((_, element) => {
-    const href = $(element).attr('href');
-    if (!href) return;
-    try {
-      const resolved = new URL(href, baseUrl);
-      if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return;
-      resolved.hash = '';
-      seen.add(resolved.toString());
-    } catch {
-      // A malformed href is the page's problem, not the scrape's. Skip it.
-    }
-  });
-  return [...seen].slice(0, 500);
-}
-
-// The anchor text of each link on the page, keyed by absolute URL,
-// first occurrence winning. The crawler uses these to judge how
-// relevant a discovered link looks for a caller's goal before the
-// linked page itself is fetched.
-export function collectLinkAnchors(html: string, baseUrl: string): Map<string, string> {
-  const $ = cheerio.load(html);
-  const anchors = new Map<string, string>();
+  const linkAnchors = new Map<string, string>();
   $('a[href]').each((_, element) => {
     const href = $(element).attr('href');
     if (!href) return;
@@ -143,14 +136,19 @@ export function collectLinkAnchors(html: string, baseUrl: string): Map<string, s
       if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return;
       resolved.hash = '';
       const key = resolved.toString();
-      if (!anchors.has(key)) {
-        anchors.set(key, collapseWhitespace($(element).text()));
+      // Both collections stop at the 500 links the result reports:
+      // the crawler only ever looks up anchors for those links, and
+      // a page with a hundred thousand links should not leave a
+      // hundred thousand entries in memory and the scrape cache.
+      if (seen.size < 500) seen.add(key);
+      if (!linkAnchors.has(key) && linkAnchors.size < 500) {
+        linkAnchors.set(key, collapseWhitespace($(element).text()));
       }
     } catch {
-      // A malformed href is skipped, as in collectLinks.
+      // A malformed href is the page's problem, not the scrape's. Skip it.
     }
   });
-  return anchors;
+  return { links: [...seen], linkAnchors };
 }
 
 function pickContentRoot($: cheerio.CheerioAPI): cheerio.Cheerio<any> {
@@ -254,7 +252,7 @@ export function extractContent(
     $('meta[property="og:description"]').attr('content')?.trim() ||
     null;
 
-  const links = collectLinks($, baseUrl);
+  const { links, linkAnchors } = collectLinks($, baseUrl);
 
   // Static iframe and shadow content, when asked for: an iframe with
   // an inline srcdoc document and a declarative shadow template both
@@ -317,7 +315,7 @@ export function extractContent(
     }
     const fragment = cheerio.load(`<body><div id="pageglean-target">${matched.join('\n')}</div></body>`);
     const converted = convertRoot(fragment, fragment('#pageglean-target'), options, warnings);
-    return { title, description, links, warnings, ...converted };
+    return { title, description, links, linkAnchors, warnings, ...converted };
   }
 
   $(JUNK_ELEMENTS).remove();
@@ -345,5 +343,5 @@ export function extractContent(
   // Removals already ran on the whole document; convertRoot repeats
   // them harmlessly inside the root and applies retention and style.
   const converted = convertRoot($, root, { ...options, removeSelectors: [] }, warnings);
-  return { title, description, links, warnings, ...converted };
+  return { title, description, links, linkAnchors, warnings, ...converted };
 }
