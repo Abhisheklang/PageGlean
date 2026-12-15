@@ -831,6 +831,13 @@
     if (name === 'monitors') void loadMonitors();
     if (name === 'schedules') void loadSchedules();
     if (name === 'keys') void refreshSession();
+    // On narrow screens the nav is a sideways strip; bring the
+    // chosen item fully into view instead of leaving it clipped
+    // at the edge of the strip.
+    if (window.innerWidth <= 900) {
+      const button = document.getElementById('section-' + name);
+      if (button) button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
     refreshPlaygroundTools();
   }
 
@@ -2285,7 +2292,7 @@
         }
       }
       const table = el('table');
-      table.className = 'receipt endpoints';
+      table.className = 'receipt endpoints data-table';
       const head = document.createElement('thead');
       const headRow = document.createElement('tr');
       for (const label of ['Method', 'Path', 'What it does']) headRow.append(el('th', label));
@@ -2296,8 +2303,10 @@
         const row = document.createElement('tr');
         const method = el('td', rowData.method);
         method.className = 'method';
+        method.dataset.label = 'Method';
         const path = el('td');
         path.className = 'path';
+        path.dataset.label = 'Path';
         // A break opportunity after each slash, so a long path wraps
         // at its slashes instead of mid-word.
         rowData.path.split('/').forEach((segment, index) => {
@@ -2307,7 +2316,9 @@
           }
           path.append(segment);
         });
-        row.append(method, path, el('td', rowData.summary));
+        const summary = el('td', rowData.summary);
+        summary.dataset.label = 'What it does';
+        row.append(method, path, summary);
         body.append(row);
       }
       table.append(body);
@@ -2761,7 +2772,7 @@
     const scroll = el('div');
     scroll.className = 'table-scroll';
     const table = el('table');
-    table.className = 'receipt';
+    table.className = 'receipt data-table';
     const head = document.createElement('thead');
     const headRow = document.createElement('tr');
     for (const label of headers) headRow.append(el('th', label));
@@ -2770,10 +2781,13 @@
     const body = document.createElement('tbody');
     for (const cells of rows) {
       const row = document.createElement('tr');
-      for (const cell of cells) {
-        if (cell instanceof Node) row.append(cell);
-        else row.append(el('td', String(cell)));
-      }
+      cells.forEach((cell, index) => {
+        // The column name rides on the cell so the stacked narrow
+        // layout can label each value without the header row.
+        const td = cell instanceof Node ? cell : el('td', String(cell));
+        td.dataset.label = headers[index] || '';
+        row.append(td);
+      });
       body.append(row);
     }
     table.append(body);
@@ -3291,10 +3305,11 @@
       return;
     }
     const table = el('table');
-    table.className = 'receipt';
+    table.className = 'receipt data-table';
     const head = document.createElement('thead');
     const headRow = document.createElement('tr');
-    for (const label of ['Name', 'Ends with', 'Scopes', 'Limits', 'Last used', 'State', 'Actions']) {
+    const keyHeaders = ['Name', 'Ends with', 'Scopes', 'Limits', 'Last used', 'State', 'Actions'];
+    for (const label of keyHeaders) {
       headRow.append(el('th', label));
     }
     head.append(headRow);
@@ -3313,7 +3328,10 @@
         el('td', key.lastUsedAt ? key.lastUsedAt : 'never'),
         el('td', key.revoked ? 'revoked' : 'active'),
       );
+      [...row.children].forEach((cell, index) => { cell.dataset.label = keyHeaders[index]; });
       const actions = el('td');
+      actions.className = 'data-actions';
+      actions.dataset.label = 'Actions';
       const usageButton = el('button', 'Usage');
       usageButton.type = 'button';
       usageButton.addEventListener('click', async () => {

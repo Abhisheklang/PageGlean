@@ -127,7 +127,8 @@
     border: 1px solid transparent;
     border-radius: 10px;
     color: var(--muted);
-    padding: 7px 10px;
+    padding: 10px;
+    min-height: 44px;
     font-size: 0.94rem;
     font-weight: 500;
     text-align: left;
@@ -161,8 +162,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 32px;
-    height: 32px;
+    width: 44px;
+    height: 44px;
     border-radius: 10px;
     color: var(--muted);
   }
@@ -253,7 +254,9 @@
     align-items: baseline;
     justify-content: space-between;
     gap: 12px;
-    padding: 7px 10px;
+    padding: 10px;
+    min-height: 44px;
+    align-items: center;
     border-radius: 9px;
     font-size: 0.92rem;
     cursor: pointer;
@@ -363,7 +366,8 @@
     border: 1px solid transparent;
     border-radius: 999px;
     color: var(--muted);
-    padding: 6px 16px;
+    padding: 9px 16px;
+    min-height: 44px;
     font-size: 0.94rem;
     font-weight: 500;
   }
@@ -393,8 +397,9 @@
     flex: 0 1 auto;
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding-bottom: 11px;
+    gap: 10px;
+    min-height: 44px;
+    padding-bottom: 6px;
   }
   .field-check label { margin-bottom: 0; font-weight: 500; }
   label {
@@ -486,7 +491,10 @@
   }
   .pg-dropdown-list li {
     position: relative;
-    padding: 8px 12px 8px 28px;
+    padding: 11px 12px 11px 28px;
+    min-height: 44px;
+    display: flex;
+    align-items: center;
     border-radius: 9px;
     font-size: 0.95rem;
     cursor: pointer;
@@ -517,8 +525,8 @@
     resize: vertical;
   }
   input[type="checkbox"] {
-    width: 17px;
-    height: 17px;
+    width: 20px;
+    height: 20px;
     accent-color: var(--primary-bg);
     flex: 0 0 auto;
   }
@@ -554,7 +562,8 @@
   /* Buttons: the filled pill is the one primary action of a view.
      Everything minor or row-level is quiet. */
   button {
-    padding: 9px 20px;
+    padding: 10px 20px;
+    min-height: 44px;
     font: inherit;
     font-size: 0.95rem;
     font-weight: 600;
@@ -604,9 +613,9 @@
     border-color: var(--primary-bg);
     font-weight: 600;
   }
-  .data-actions { white-space: nowrap; }
   .data-actions button {
-    padding: 6px 14px;
+    padding: 8px 14px;
+    min-height: 44px;
     font-size: 0.88rem;
     margin-right: 6px;
   }
@@ -761,7 +770,8 @@
     background: var(--inset);
     color: var(--ink);
     border: 1px solid var(--line);
-    padding: 6px 14px;
+    padding: 9px 14px;
+    min-height: 44px;
     font-size: 0.88rem;
     font-weight: 500;
     max-width: 100%;
@@ -888,37 +898,86 @@
     main { padding: 20px 16px 56px; }
     .tour { right: 12px; bottom: 12px; left: 12px; width: auto; }
   }
-  /* Below this width the phone nav strip always overflows and
-     scrolls; the fade at its right edge makes the cut item read as
-     "more this way" instead of a hard mid-word clip. Wider than
-     this, every item fits and no fade is applied. */
+  @media (max-width: 900px) {
+    /* 16px field text stops phone browsers zooming in on focus. */
+    input[type="url"], input[type="text"], input[type="password"],
+    input[type="number"], textarea, .jump input,
+    .pg-dropdown-trigger { font-size: 16px; }
+  }
   @media (max-width: 720px) {
-    .sidebar-nav,
+    /* No fade mask on the nav strip: it also faded the chosen
+       item when the strip was scrolled to its end. A clipped item
+       at the edge already shows the strip scrolls. */
+    .sidebar-nav { scrollbar-width: none; }
+    .sidebar-nav::-webkit-scrollbar { display: none; }
+    /* Data tables stack instead of scrolling sideways: each row is
+       a small block and every cell carries its column name, so no
+       column (Actions included) sits off the edge of a phone. */
     .table-scroll,
     #keys-output:not(:empty),
     #endpoints-output:not(:empty) {
-      -webkit-mask-image: linear-gradient(to right, black calc(100% - 30px), transparent);
-      mask-image: linear-gradient(to right, black calc(100% - 30px), transparent);
+      overflow-x: visible;
+      padding: 4px 16px;
     }
-    .tabs {
-      flex-wrap: nowrap;
-      overflow-x: auto;
-      max-width: 100%;
-      -webkit-mask-image: linear-gradient(to right, black calc(100% - 30px), transparent);
-      mask-image: linear-gradient(to right, black calc(100% - 30px), transparent);
+    table.receipt.data-table thead { display: none; }
+    table.receipt.data-table,
+    table.receipt.data-table tbody { display: block; }
+    table.receipt.data-table tr {
+      display: block;
+      padding: 10px 0;
+      border-bottom: 1px solid var(--line);
     }
-    .tabs button { flex: 0 0 auto; }
+    table.receipt.data-table tbody tr:last-child { border-bottom: none; }
+    table.receipt.data-table td {
+      display: grid;
+      grid-template-columns: 104px minmax(0, 1fr);
+      gap: 12px;
+      align-items: center;
+      padding: 4px 0;
+      border-bottom: none;
+      overflow-wrap: anywhere;
+    }
+    table.receipt.data-table td::before {
+      content: attr(data-label);
+      font-size: 0.72rem;
+      font-weight: 650;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    table.receipt.data-table td.data-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    table.receipt.data-table td.data-actions::before { flex: 0 0 104px; }
+    table.receipt.data-table td.data-actions button { margin-right: 0; }
+    /* Receipt label and value pairs keep two columns, with the
+       label taking a fixed share so long values wrap inside. */
+    table.receipt:not(.data-table) th { width: 38%; }
+    table.receipt:not(.data-table) td { overflow-wrap: anywhere; }
   }
   @media (max-width: 640px) {
-    .tabs { display: flex; }
-    .tabs button { padding: 6px 12px; }
-    table.receipt th { width: auto; padding-right: 8px; }
+    /* All five modes fit a 320px screen side by side, so the tab
+       strip never needs sideways scrolling. */
+    .tabs { display: flex; width: 100%; }
+    .tabs button { flex: 1 1 0; padding: 9px 2px; font-size: 0.9rem; }
+    table.receipt th { padding-right: 8px; }
     form > button { flex: 1 1 100%; }
+    .field-small { flex: 1 1 104px; }
+    #panel-play form,
+    #panel-monitors > form,
+    #panel-schedules > form,
+    #key-create-form,
+    #playground-tools,
+    section.result { padding: 16px; }
     .schema-builder-row .field,
     .action-row .field { flex: 1 1 100%; }
     #pick-frame { height: 360px; }
     .jump-kbd { display: none; }
     .jump input { padding-right: 15px; }
+    .crumbs { font-size: 0.9rem; }
+    .server-status { font-size: 0.85rem; }
   }
 
   /* Option checkboxes in two rounded columns on wide screens, one
