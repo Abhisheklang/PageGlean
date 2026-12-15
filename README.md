@@ -15,6 +15,26 @@ Beyond one page, PageGlean can crawl a site, map a site's URLs without scraping 
 
 PageGlean runs as a web app with an HTTP API. You can self-host it with Docker, or run it directly with Node.
 
+## See it in action
+
+![A scrape being run in the playground: the address typed in, the scrape run, and the receipt with the extracted text below](docs/screenshots/playground-scrape.gif)
+
+Full recording: [playground-scrape.mp4](docs/screenshots/playground-scrape.mp4).
+
+![The Scrape view: the address field, the preset picker, the page options and the browser actions editor](docs/screenshots/scrape.png)
+
+![The Crawl view: the starting address, page and depth limits, the optional goal and the token budget](docs/screenshots/crawl.png)
+
+![The Extract view: the schema as JSON beside the address, and the plain-words fields below](docs/screenshots/extract.png)
+
+![The Jobs view: a finished crawl with its status, progress and a View results button](docs/screenshots/jobs.png)
+
+![The Settings view: the theme choice, the API key and admin token fields, and the server address](docs/screenshots/settings.png)
+
+![The API endpoints view: the method, path and purpose of each endpoint the server publishes](docs/screenshots/endpoints.png)
+
+These captures are of the running application. The pages being read are a local fixture site, so the addresses in the captures are local ones; the interface and the results are the application's own, unedited.
+
 ## Contents
 
 - [Run with Docker](#run-with-docker)
@@ -50,7 +70,6 @@ PageGlean runs as a web app with an HTTP API. You can self-host it with Docker, 
 - [Safety and politeness](#safety-and-politeness)
 - [Configuration](#configuration)
 - [Development](#development)
-- [Screenshots](#screenshots)
 - [Licence](#licence)
 
 ## Run with Docker
@@ -659,36 +678,6 @@ npm run build
 ```
 
 Tests run against a local fixture server, so they do not need the internet. The browser escalation test needs the Python Playwright setup described above. To repeat the live-site measurements in docs/live-scrape-results.md, run `npm run live-check`; it scrapes five public pages and exercises the crawl, map, batch, extract and compare modes against real sites.
-
-## Screenshots
-
-These captures are of the running application, taken by the script in [docs/screenshots](docs/screenshots/capture.py), which starts the real server and drives the playground in Chromium. The pages being read are the local fixture site the test suite uses, so the addresses in the captures are local ones; the interface and the results are the application's own, unedited.
-
-The Settings section: the theme choice at the top, then the API key and admin token fields, the server address, and the language model section reporting that no provider is configured on this server, so the model controls are disabled:
-
-![The playground's Settings section: the theme choice, API key and admin token fields, the server address, and the language model section with no provider configured](docs/screenshots/settings.png)
-
-The Keys dashboard, signed in with the admin token from Settings, with one key just created (a new key is shown once, at creation) and the key list below it:
-
-![The playground's Keys section: the create-key form with the new key shown once, and the key list with the Production key's scopes, limits and state](docs/screenshots/dashboard-keys.png)
-
-A finished scrape: the receipt (engine, time, token counts for the raw HTML and the markdown), then the cleaned markdown beside the raw HTML:
-
-![A scrape result in the playground: the receipt table, then the cleaned markdown and the raw HTML side by side](docs/screenshots/scrape-result.png)
-
-A finished crawl of the fixture site, page by page:
-
-![The crawl view after a crawl finishes: each page's title, address, status and cleaned markdown](docs/screenshots/crawl-view.png)
-
-The Jobs section, with that crawl listed as done and its results one click away:
-
-![The Jobs section: a finished crawl listed with its kind, address, status and progress, and a View results button](docs/screenshots/jobs.png)
-
-The Extract view's schema builder, with the schema JSON above it in step with the two fields:
-
-![The schema builder with two fields, title as text and price as a number, and the matching schema JSON above it](docs/screenshots/schema-builder.png)
-
-A short recording of one scrape being run in the playground: [playground-scrape.mp4](docs/screenshots/playground-scrape.mp4).
 
 ## Licence
 
