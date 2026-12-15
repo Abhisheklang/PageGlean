@@ -50,7 +50,6 @@ PageGlean runs as a web app with an HTTP API. You can self-host it with Docker, 
 - [Safety and politeness](#safety-and-politeness)
 - [Configuration](#configuration)
 - [Development](#development)
-- [Limits](#limits)
 - [Screenshots](#screenshots)
 - [Licence](#licence)
 
@@ -660,26 +659,6 @@ npm run build
 ```
 
 Tests run against a local fixture server, so they do not need the internet. The browser escalation test needs the Python Playwright setup described above. To repeat the live-site measurements in docs/live-scrape-results.md, run `npm run live-check`; it scrapes five public pages and exercises the crawl, map, batch, extract and compare modes against real sites.
-
-## Limits
-
-The honest limits of this version:
-
-- API keys are off unless the operator turns them on. In the default open mode anyone who can reach the server can use it, so do not expose it to the open internet without your own access control in front of it, or start it with PAGEGLEAN_REQUIRE_KEYS=1 and an admin token, as described under [API keys and the dashboard](#api-keys-and-the-dashboard).
-- Crawl and batch jobs persist in the data directory and resume after a restart, as described under [Batch](#batch). With PAGEGLEAN_JOBS_PERSIST=0 they live in memory only and a restart loses them. One server process per data directory is assumed.
-- Search has no bundled index: it reads the public Bing results page, or a Brave, Tavily or Exa provider when a key is configured, as described under [Search](#search).
-- Extraction fills fields deterministically: it reads the structures already in the page (JSON-LD, microdata, meta tags, tables, labelled text), so a field the page does not state in one of those forms comes back missing rather than inferred. A configured language model can propose or refine a schema, and can synthesise an ask-a-crawl answer from stored passages, but it never fills an extracted field.
-- Media transcription is bounded on purpose: a scrape addressed at a media file transcribes that one file, and the `transcribeMedia` option transcribes at most `PAGEGLEAN_TRANSCRIBE_MAX_EMBEDDED` files embedded in a page (default 3), as described under [Media transcription](#media-transcription).
-- Monitors and schedules run on a timer inside the server process, so they pause while the server is down, as described under [Monitors](#monitors).
-- When a proxy is configured, the proxy resolves hostnames itself, so the connect-to-checked-addresses step cannot apply to proxied fetches. The guard still checks the answers the local resolver returns for the name.
-- Inside the browser renderer, each request is checked before it is sent, but Chromium resolves the name again when it connects, so the renderer cannot be pinned to the checked addresses the way the plain fetcher is.
-- Sites that block bots or require a login will often return little or nothing. PageGlean reports what it got, with the quality score and warnings, instead of pretending otherwise.
-- Neither SDK is published: the npm and PyPI packages are built and metadata-complete in `sdk/` and `sdk/python/`, and publishing waits on the operator's registry credentials. Install both from this repository until then.
-- The MCP server speaks stdio only. There is no remote MCP endpoint, and its jobs end with its process.
-- Metrics counters are process-local and reset on restart. There is no browser or job monitor dashboard beyond the playground's Jobs section and the `/metrics` gauges.
-- Token accounting is arithmetic over numbers results already carry. Markdown token counts are the four-characters-per-token estimate, provider counts exist only when the provider reported them, and a cost figure is an estimate at a price the caller supplied, never a bill.
-- A PDF is read from its text layer, and a scanned document or an image needs the OCR provider described under [Parse a file](#parse-a-file); with none configured, a scan returns an empty result with a warning and an image is refused with a 501.
-- Speech output needs the operator's speech endpoint, as described under [Speech output](#speech-output); with none configured it answers 501. PageGlean ships no voice of its own.
 
 ## Screenshots
 
