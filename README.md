@@ -19,8 +19,6 @@ PageGlean runs as a web app with an HTTP API. You can self-host it with Docker, 
 
 ![A scrape being run in the playground: the address typed in, the scrape run, and the receipt with the extracted text below](docs/screenshots/playground-scrape.gif)
 
-Full recording: [playground-scrape.mp4](docs/screenshots/playground-scrape.mp4).
-
 ![The Scrape view: the address field, the preset picker, the page options and the browser actions editor](docs/screenshots/scrape.png)
 
 ![The Crawl view: the starting address, page and depth limits, the optional goal and the token budget](docs/screenshots/crawl.png)
