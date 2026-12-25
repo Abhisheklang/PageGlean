@@ -18,10 +18,13 @@ const config = {
   dataDir: '/tmp/pg-capture-data',
 };
 const app = createApp(config);
-app.listen(8931, '127.0.0.1', () => {
+// Port 3210 on localhost, so the server address Settings shows and
+// the request code the playground generates read the way they do on a
+// user's own machine.
+app.listen(3210, '127.0.0.1', () => {
   writeFileSync(
     '/tmp/pg-capture-urls.json',
-    JSON.stringify({ app: 'http://127.0.0.1:8931', fixture: fixture.baseUrl }),
+    JSON.stringify({ app: 'http://localhost:3210', fixture: fixture.baseUrl }),
   );
   console.log('capture server ready');
 });

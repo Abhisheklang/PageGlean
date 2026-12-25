@@ -391,8 +391,10 @@
      schema box; bottom alignment (the form default, so buttons sit
      level with single-line fields) left the address stranded at the
      foot of the schema column. Its fields align to the top. */
-  #extract-form { align-items: start; }
+  #extract-form, #crawl-form, #key-create-form,
+  #panel-monitors > form, #panel-schedules > form { align-items: start; }
   .field-small { flex: 0 1 150px; }
+  .field-wide { flex: 1 1 100%; }
   .field-check {
     flex: 0 1 auto;
     display: flex;
@@ -669,6 +671,13 @@
   }
   .tour h2 { font-size: 1.08rem; margin-bottom: 6px; }
   .tour p { margin: 0 0 6px; font-size: 0.94rem; }
+  /* The setup prompt sits in the page flow, so it can never cover
+     a result table the way a fixed corner card does. */
+  #setup-prompt {
+    position: static;
+    width: auto;
+    margin-bottom: 20px;
+  }
 
   /* --- Results ------------------------------------------------------- */
   .page-meta { color: var(--muted); margin: 0 0 14px; font-size: 0.92rem; }
@@ -1000,3 +1009,25 @@
   #scrape-form { align-items: start; }
   #scrape-form .option-grid,
   #extract-form .option-grid { flex: 1 1 100%; }
+
+  input:disabled { opacity: 0.55; }
+
+  /* Keys scopes sit in a row of columns under the full width name,
+     so the form has no tall empty column beside them. */
+  #key-create-form fieldset.field {
+    flex: 1 1 100%;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 2px 16px;
+  }
+  #key-create-form fieldset.field legend { grid-column: 1 / -1; }
+
+  /* Scrolled-to blocks land below the sticky top bar, not under it. */
+  #library-detail, #job-detail, #monitor-detail,
+  #library-detail > h3, #job-detail > h3, #monitor-detail > h3,
+  #extract-output, #setup-prompt, .error { scroll-margin-top: 96px; }
+  @media (max-width: 900px) {
+    #library-detail, #job-detail, #monitor-detail,
+  #library-detail > h3, #job-detail > h3, #monitor-detail > h3,
+    #extract-output, #setup-prompt, .error { scroll-margin-top: 190px; }
+  }

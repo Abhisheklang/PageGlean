@@ -7,6 +7,7 @@ import { ScrapeError } from '../guard/errors.js';
 import { validateUrl } from '../guard/checkUrl.js';
 import { isBlockedAddress } from '../guard/ipRules.js';
 import { cookieHeaderFor, type CookieInput } from '../scrape/options.js';
+import { decodeBody } from './decode.js';
 
 export interface FetchedPage {
   status: number;
@@ -453,8 +454,8 @@ export async function fetchGuardedBytes(
 }
 
 // The text form of the guarded fetch: the same fetch, with the body
-// decoded as UTF-8 (undecodable bytes become replacement characters,
-// as they did when the body was read as text directly).
+// decoded in the charset the response declares (header first, then
+// a meta charset, then UTF-8; see decode.ts).
 export async function fetchGuarded(
   rawUrl: string,
   config: AppConfig,
@@ -467,6 +468,6 @@ export async function fetchGuarded(
     status: fetched.status,
     finalUrl: fetched.finalUrl,
     contentType: fetched.contentType,
-    body: new TextDecoder('utf-8', { fatal: false }).decode(fetched.bytes),
+    body: decodeBody(fetched.bytes, fetched.contentType),
   };
 }

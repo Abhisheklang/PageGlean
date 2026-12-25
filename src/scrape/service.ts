@@ -58,6 +58,7 @@ import { HostLimiter } from '../net/hostLimiter.js';
 import { looksLikeFile, parseFetchedFile } from '../parse/remote.js';
 import type { ParseFormat } from '../parse/parseFile.js';
 import { RobotsCache } from '../net/robots.js';
+import { decodeBody, looksBinary } from '../net/decode.js';
 import type { ActionResult, BrowserAction } from '../render/actions.js';
 import { renderWithBrowser, type BrowserRequestRecord } from '../render/browserEngine.js';
 import type { SnapshotStore } from '../snapshots/store.js';
@@ -878,7 +879,7 @@ export class ScrapeService {
                   : undefined,
             },
           );
-          const candidateText = new TextDecoder('utf-8', { fatal: false }).decode(candidate.bytes);
+          const candidateText = decodeBody(candidate.bytes, candidate.contentType);
           const candidateBlock = detectBlock({
             status: candidate.status,
             headers: candidate.headers,
@@ -971,17 +972,50 @@ export class ScrapeService {
         attempts,
       });
       if (fileResult) return fileResult;
-      const bodyText = new TextDecoder('utf-8', { fatal: false }).decode(fetched.bytes);
+      // A binary answer that is not a file the parse pipeline owns
+      // (an octet-stream download, say) must not be dressed up as a
+      // page of replacement characters. A success status is refused
+      // plainly; an error status keeps its status and an empty body,
+      // with a warning saying the body was binary.
+      const baseType = fetched.contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+      const binary =
+        fetched.bytes.length > 0 &&
+        (baseType === 'application/octet-stream' || looksBinary(fetched.bytes, fetched.contentType));
+      if (binary && fetched.status < 400) {
+        throw new ScrapeError(
+          'UNSUPPORTED_FILE',
+          `This address served a binary file${baseType ? ` (${baseType})` : ''}, not a page or a file PageGlean can read. Supported files are PDF, DOCX, XLSX, CSV, XML, JSON, HTML, plain text and images; send one of those to POST /api/parse.`,
+          415,
+        );
+      }
+      if (binary) {
+        warnings.push(
+          `The error response body was binary${baseType ? ` (${baseType})` : ''}, so it is not shown as markdown. The status above is the real one.`,
+        );
+      }
+      const bodyText = binary ? '' : decodeBody(fetched.bytes, fetched.contentType);
       extracted = extractContent(bodyText, fetched.finalUrl, extractOptions);
       engine = 'fetch';
       finalUrl = fetched.finalUrl;
       status = fetched.status;
       rawHtml = bodyText;
 
+      // An empty answer (no body, or a 204) is said plainly instead
+      // of returning silent empty markdown, and there is nothing for
+      // a browser render to add to it.
+      const emptyResponse = fetched.bytes.length === 0 || fetched.status === 204;
+      if (emptyResponse) {
+        warnings.push(
+          fetched.status === 204
+            ? 'The address answered 204 No Content, so there is no page text to return.'
+            : 'The address returned an empty body, so there is no page text to return.',
+        );
+      }
+
       // An error response (a 404 page, say) is reported as it stands.
       // Rendering it in a browser would only dress the error page up, and
       // the caller needs the real status more than a prettier error body.
-      if (extracted.textLength < this.config.minTextChars && status < 400) {
+      if (!emptyResponse && extracted.textLength < this.config.minTextChars && status < 400) {
         try {
           const rendered = await renderWithBrowser(fetched.finalUrl, this.config, {
             collectRequests: options.privacyMode === true,
@@ -1012,6 +1046,15 @@ export class ScrapeService {
 
     const content: ExtractedContent = extracted;
     warnings.push(...content.warnings);
+    if (
+      content.markdown.trim() === '' &&
+      status < 400 &&
+      !warnings.some((warning) => warning.includes('no page text to return'))
+    ) {
+      warnings.push(
+        'The page returned no readable text, so the markdown is empty. The page may be an empty shell or may need JavaScript the fetch did not run.',
+      );
+    }
     const rawTokens = estimateTokens(rawHtml);
 
     // The named wall, when this scrape met one. Detection only: the

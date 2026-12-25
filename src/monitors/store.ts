@@ -167,7 +167,10 @@ export class MonitorStore {
     });
   }
 
-  async removeMonitor(id: string): Promise<boolean> {
+  // Deleting a monitor also deletes the schedules that check it:
+  // left behind, they would keep pointing at a monitor that no
+  // longer exists. Returns how many schedules went with it.
+  async removeMonitor(id: string): Promise<{ removed: boolean; schedulesDeleted: number }> {
     let removed = false;
     await this.update<MonitorFile>(this.monitorsFile, { monitors: [], changes: [] }, (data) => {
       const before = data.monitors.length;
@@ -175,7 +178,17 @@ export class MonitorStore {
       removed = data.monitors.length !== before;
       if (removed) data.changes = data.changes.filter((change) => change.monitorId !== id);
     });
-    return removed;
+    let schedulesDeleted = 0;
+    if (removed) {
+      await this.update<ScheduleFile>(this.schedulesFile, { schedules: [] }, (data) => {
+        const before = data.schedules.length;
+        data.schedules = data.schedules.filter(
+          (schedule) => !(schedule.kind === 'monitor' && schedule.monitorId === id),
+        );
+        schedulesDeleted = before - data.schedules.length;
+      });
+    }
+    return { removed, schedulesDeleted };
   }
 
   // Records one finished check: updates the monitor and appends the

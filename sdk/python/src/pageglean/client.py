@@ -214,6 +214,49 @@ class PageGlean:
     def _request_text(self, path):
         return self._send(path).decode("utf-8")
 
+    def _stream(self, path):
+        """Yield one parsed JSON object per NDJSON line, as it arrives."""
+        headers = {}
+        if self.api_key:
+            headers["Authorization"] = "Bearer " + self.api_key
+        request = urllib.request.Request(
+            self.base_url + path, headers=headers, method="GET"
+        )
+        try:
+            response = self._opener(request, timeout=self.timeout)
+        except urllib.error.HTTPError as error:
+            payload = error.read()
+            message = None
+            code = "HTTP_ERROR"
+            request_id = None
+            try:
+                parsed = json.loads(payload.decode("utf-8"))
+                detail = parsed.get("error") or {}
+                if isinstance(detail.get("message"), str):
+                    message = detail["message"]
+                    code = detail.get("code") or code
+                    request_id = detail.get("requestId")
+            except (ValueError, UnicodeDecodeError):
+                pass
+            raise PageGleanError(
+                message or "The PageGlean server answered with status %s." % error.code,
+                code,
+                error.code,
+                request_id,
+            ) from None
+        except (urllib.error.URLError, TimeoutError, OSError):
+            raise PageGleanError(
+                "The PageGlean server at %s could not be reached. "
+                "Check the address and that the server is running." % self.base_url,
+                "NETWORK",
+                0,
+            ) from None
+        with response:
+            for raw_line in response:
+                line = raw_line.decode("utf-8").strip()
+                if line:
+                    yield json.loads(line)
+
     @staticmethod
     def _clean(options):
         return {key: value for key, value in options.items() if value is not None}
@@ -399,6 +442,12 @@ class PageGlean:
     def wait_for_crawl(self, job_id):
         return self._wait_for_job("crawl", job_id)
 
+    def stream_crawl(self, job_id):
+        """Yield crawl progress events (NDJSON) until the job ends."""
+        return self._stream(
+            "/api/crawl/%s/stream" % urllib.parse.quote(job_id, safe="")
+        )
+
     def start_batch(self, urls, **options):
         return self._request("/api/batch", "POST", {"urls": urls, **self._clean(options)})
 
@@ -425,6 +474,12 @@ class PageGlean:
 
     def wait_for_batch(self, job_id):
         return self._wait_for_job("batch", job_id)
+
+    def stream_batch(self, job_id):
+        """Yield batch progress events (NDJSON) until the job ends."""
+        return self._stream(
+            "/api/batch/%s/stream" % urllib.parse.quote(job_id, safe="")
+        )
 
     def _wait_for_job(self, kind, job_id):
         deadline = time.monotonic() + self.poll_timeout
@@ -562,3 +617,15 @@ class PageGlean:
             "/api/keys/%s/rotate" % urllib.parse.quote(key_id, safe=""),
             "POST", {}, admin=True,
         )
+
+    # -- dashboard session ------------------------------------------------
+
+    def create_admin_session(self, token):
+        """Sign in with the admin token; the server sets a session cookie."""
+        return self._request("/api/admin/session", "POST", {"token": token})
+
+    def get_admin_session(self):
+        return self._request("/api/admin/session")
+
+    def delete_admin_session(self):
+        return self._request("/api/admin/session", method="DELETE")

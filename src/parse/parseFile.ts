@@ -11,6 +11,7 @@ import {
 } from './vision.js';
 import { parseXml, xmlText, xmlToData, type XmlElement } from './xml.js';
 import { isZip, readZip } from './zip.js';
+import { decodeBody } from '../net/decode.js';
 
 // File parsing: an uploaded file becomes clean markdown, plus plain
 // structured data where the format carries it (CSV, JSON, XML and
@@ -171,6 +172,18 @@ export function detectFormat(data: Buffer, hints: ParseHints, filename: string |
   if (type.includes('application/pdf')) return 'pdf';
   if (type.includes('wordprocessingml')) return 'docx';
   if (type.includes('spreadsheetml')) return 'xlsx';
+  // JSON served as text/html is still JSON, the same way a PDF
+  // served as text/html is still a PDF above: a body that parses
+  // whole as JSON and starts with a brace or bracket is not a page.
+  const jsonSniff = head.replace(/^\uFEFF/, '').trimStart();
+  if ((jsonSniff.startsWith('{') || jsonSniff.startsWith('[')) && !head.includes('\u0000')) {
+    try {
+      JSON.parse(decodeBody(data, hints.contentType ?? ''));
+      return 'json';
+    } catch {
+      // Not JSON after all; the declared type below decides.
+    }
+  }
   if (type.includes('text/html') || type.includes('application/xhtml+xml')) return 'html';
   if (type.includes('text/csv') || type.includes('text/tab-separated-values')) return 'csv';
   if (type.includes('application/json') || type.includes('+json')) return 'json';
@@ -663,10 +676,10 @@ export async function parseFile(data: Buffer, hints: ParseHints): Promise<ParseO
     };
   }
   if (format === 'html') {
-    const outcome = parseRawHtml(data.toString('utf8'), hints.baseUrl ?? '');
+    const outcome = parseRawHtml(decodeBody(data, hints.contentType ?? ''), hints.baseUrl ?? '');
     return { ...outcome, filename };
   }
-  const text = data.toString('utf8');
+  const text = decodeBody(data, hints.contentType ?? '');
   if (format === 'csv') {
     const csv = parseCsv(text);
     return {

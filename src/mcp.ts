@@ -45,6 +45,11 @@ import { generateScraperScript } from './crawl/scriptExport.js';
 import type { CrawlOptions } from './crawl/crawler.js';
 
 const PROTOCOL_VERSION = '2025-03-26';
+// Versions this server can actually speak. Initialize answers with
+// the client's version when it is one of these, and with the newest
+// supported version otherwise, so a client never believes a dialect
+// was agreed that the server does not implement.
+const SUPPORTED_PROTOCOL_VERSIONS = ['2025-03-26', '2024-11-05'];
 
 interface JsonRpcRequest {
   jsonrpc?: string;
@@ -99,6 +104,107 @@ function stringList(args: Record<string, unknown>, name: string, max: number): s
   return value as string[];
 }
 
+
+// The advertised inputSchema is the contract, enforced here before
+// any tool runs: unknown arguments, missing required arguments,
+// wrong types, values outside an enum, non-integer or out-of-range
+// numbers and wrong-shape optionals are refused with a message
+// naming the argument, instead of being silently ignored or
+// crashing inside a service. Nested free-form objects (output,
+// schema) are checked as objects only; their own parsers validate
+// the inside.
+interface SchemaNode {
+  type?: string;
+  enum?: readonly string[];
+  minimum?: number;
+  maximum?: number;
+  minItems?: number;
+  maxItems?: number;
+  items?: SchemaNode;
+  properties?: Record<string, SchemaNode>;
+  required?: readonly string[];
+  additionalProperties?: boolean;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function validateValue(name: string, value: unknown, schema: SchemaNode): void {
+  if (schema.enum && !(typeof value === 'string' && schema.enum.includes(value))) {
+    fail(`The ${name} argument must be one of ${schema.enum.join(', ')}. Got ${JSON.stringify(value)}.`);
+  }
+  switch (schema.type) {
+    case 'string':
+      if (typeof value !== 'string' || value.length === 0) {
+        fail(`The ${name} argument must be a non-empty string.`);
+      }
+      return;
+    case 'boolean':
+      if (typeof value !== 'boolean') fail(`The ${name} argument must be true or false.`);
+      return;
+    case 'number':
+    case 'integer': {
+      if (typeof value !== 'number' || !Number.isFinite(value)) {
+        fail(`The ${name} argument must be a number.`);
+      }
+      if (schema.type === 'integer' && !Number.isInteger(value)) {
+        fail(`The ${name} argument must be a whole number. Got ${value}.`);
+      }
+      if (
+        (schema.minimum !== undefined && (value as number) < schema.minimum) ||
+        (schema.maximum !== undefined && (value as number) > schema.maximum)
+      ) {
+        fail(
+          `The ${name} argument must be from ${schema.minimum ?? '-infinity'} to ${schema.maximum ?? 'infinity'}. Got ${value}.`,
+        );
+      }
+      return;
+    }
+    case 'array': {
+      if (!Array.isArray(value)) fail(`The ${name} argument must be a list.`);
+      if (schema.minItems !== undefined && value.length < schema.minItems) {
+        fail(`The ${name} argument must hold at least ${schema.minItems} item${schema.minItems === 1 ? '' : 's'}.`);
+      }
+      if (schema.maxItems !== undefined && value.length > schema.maxItems) {
+        fail(`The ${name} argument must hold at most ${schema.maxItems} items.`);
+      }
+      if (schema.items) {
+        value.forEach((entry, index) => validateValue(`${name}[${index}]`, entry, schema.items as SchemaNode));
+      }
+      return;
+    }
+    case 'object':
+      if (!isPlainObject(value)) fail(`The ${name} argument must be an object.`);
+      return;
+    default:
+      return;
+  }
+}
+
+function validateToolArgs(toolName: string, args: Record<string, unknown>): void {
+  const tool = MCP_TOOLS.find((entry) => entry.name === toolName);
+  if (!tool) return; // The unknown-tool error below names the tools.
+  const schema = tool.inputSchema as unknown as SchemaNode;
+  const properties = schema.properties ?? {};
+  const unknown = Object.keys(args).filter((key) => !(key in properties));
+  if (unknown.length > 0) {
+    const takes = Object.keys(properties);
+    fail(
+      `Unknown argument${unknown.length === 1 ? '' : 's'} for the ${toolName} tool: ${unknown.join(', ')}. ` +
+        (takes.length > 0 ? `The ${toolName} tool takes: ${takes.join(', ')}.` : `The ${toolName} tool takes no arguments.`),
+    );
+  }
+  for (const required of schema.required ?? []) {
+    if (args[required] === undefined || args[required] === null) {
+      fail(`The ${required} argument is required for the ${toolName} tool.`);
+    }
+  }
+  for (const [key, value] of Object.entries(args)) {
+    if (value !== undefined) validateValue(key, value, properties[key] as SchemaNode);
+  }
+}
+
 const urlProperty = { type: 'string', description: 'The full URL of the page.' };
 
 export const MCP_TOOLS = [
@@ -141,7 +247,7 @@ export const MCP_TOOLS = [
   {
     name: 'extract',
     description:
-      'Fetch one web page and extract structured fields from it. The schema is an object of the form {"type": "object", "fields": {"title": {"type": "string"}}}; field types are string, integer, number, boolean and array of string.',
+      'Fetch one web page and extract structured fields from it. The schema is an object of the form {"type": "object", "fields": {"title": {"type": "string"}}}; field types are string, number, boolean, array (with an items type of string, number or boolean) and object (with its own nested fields).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -217,6 +323,7 @@ export const MCP_TOOLS = [
         country: { type: 'string' },
         freshness: { type: 'string', enum: ['day', 'week', 'month', 'year'] },
         snippetOnly: { type: 'boolean' },
+        apiKey: { type: 'string', description: 'A caller key for the named provider (brave, tavily or exa), for this search only. Sent only to that provider.' },
       },
       required: ['query'],
       additionalProperties: false,
@@ -290,6 +397,7 @@ export const MCP_TOOLS = [
       properties: {
         extractions: {
           type: 'array',
+          minItems: 1,
           items: { type: 'object', additionalProperties: true },
           description: 'Extraction results, each an object with a data map and an optional url.',
         },
@@ -357,6 +465,7 @@ export const MCP_TOOLS = [
         format: { type: 'string', enum: ['mp3', 'opus', 'aac', 'flac', 'wav', 'pcm'] },
         speed: { type: 'number', minimum: 0.25, maximum: 4 },
         model: { type: 'string', description: 'A model name on the operator configured endpoint.' },
+        apiKey: { type: 'string', description: 'A caller key for the operator configured speech endpoint, for this request only.' },
       },
       required: ['text'],
       additionalProperties: false,
@@ -407,6 +516,7 @@ class McpServer {
   }
 
   async callTool(name: string, args: Record<string, unknown>): Promise<unknown> {
+    validateToolArgs(name, args);
     switch (name as ToolName) {
       case 'scrape': {
         const url = requireString(args, 'url');
@@ -516,6 +626,7 @@ class McpServer {
           country: optionalString(args, 'country'),
           freshness: optionalString(args, 'freshness') as never,
           snippetOnly: optionalBoolean(args, 'snippetOnly'),
+          apiKey: optionalString(args, 'apiKey'),
         });
       }
       case 'batch_start': {
@@ -560,17 +671,35 @@ class McpServer {
         return { url, finalUrl: internal.result.finalUrl, schema, schemaSource: 'deterministic' };
       }
       case 'parse': {
-        const remoteUrl = optionalString(args, 'url');
-        if (remoteUrl) return parseRemoteUrl(remoteUrl, this.config);
+        const sources = ['url', 'content', 'contentBase64'].filter(
+          (key) => args[key] !== undefined,
+        );
+        if (sources.length > 1) {
+          fail(
+            `Send only one of url, content and contentBase64 to the parse tool, not ${sources.join(' and ')} together. The other input would be silently discarded.`,
+          );
+        }
+        if (sources.length === 0) {
+          fail('Send one of url (a remote file address), content (the file as text) or contentBase64 (the file bytes, base64 encoded).');
+        }
         const filename = optionalString(args, 'filename');
         const contentType = optionalString(args, 'contentType');
+        const remoteUrl = optionalString(args, 'url');
+        if (remoteUrl) return parseRemoteUrl(remoteUrl, this.config, { filename, contentType });
         let data: Buffer;
-        if (typeof args.contentBase64 === 'string' && args.contentBase64.length > 0) {
-          data = Buffer.from(args.contentBase64, 'base64');
-        } else if (typeof args.content === 'string' && args.content.length > 0) {
-          data = Buffer.from(args.content, 'utf8');
+        if (typeof args.contentBase64 === 'string') {
+          const compact = args.contentBase64.replace(/\s+/g, '');
+          const wellFormed =
+            /^[A-Za-z0-9+/]+={0,2}$/.test(compact) &&
+            compact.length % 4 !== 1 &&
+            (!compact.includes('=') || compact.length % 4 === 0);
+          data = wellFormed ? Buffer.from(compact, 'base64') : Buffer.alloc(0);
+          const canonical = data.toString('base64').replace(/=+$/, '');
+          if (!wellFormed || data.length === 0 || canonical !== compact.replace(/=+$/, '')) {
+            fail('The contentBase64 argument is not valid base64. Send the file bytes base64 encoded, or send text in the content argument instead.');
+          }
         } else {
-          fail('Send content as text, or contentBase64 for a binary file.');
+          data = Buffer.from(args.content as string, 'utf8');
         }
         if (data.length > this.config.parseMaxBytes) {
           fail(`The file is larger than the ${Math.round(this.config.parseMaxBytes / (1024 * 1024))} MB parse limit. Send a smaller file.`);
@@ -637,6 +766,7 @@ class McpServer {
           format: format as SpeechFormat | undefined,
           speed: optionalNumber(args, 'speed'),
           model: optionalString(args, 'model'),
+          apiKey: optionalString(args, 'apiKey'),
         });
         return {
           audioBase64: result.audio.toString('base64'),
@@ -647,43 +777,101 @@ class McpServer {
           voice: result.voice,
         };
       }
-      case 'usage_summary':
-        return summarizeUsage(args.results, optionalNumber(args, 'pricePerThousandTokens'));
+      case 'usage_summary': {
+        const results = args.results;
+        if (
+          results === undefined ||
+          results === null ||
+          (typeof results !== 'object' && !Array.isArray(results)) ||
+          (Array.isArray(results) &&
+            results.some((entry) => !isPlainObject(entry)))
+        ) {
+          fail('The results argument is required and must be one result object or a list of result objects, as scrape, job and search results are returned.');
+        }
+        return summarizeUsage(results, optionalNumber(args, 'pricePerThousandTokens'));
+      }
       default:
         fail(`Unknown tool: ${name}. The tools are ${MCP_TOOLS.map((tool) => tool.name).join(', ')}.`);
     }
   }
 
-  async handle(request: JsonRpcRequest): Promise<Record<string, unknown> | null> {
-    const { id, method, params } = request;
-    if (id === undefined || id === null) {
-      // A notification: nothing to answer.
+  async handle(request: unknown): Promise<Record<string, unknown> | null> {
+    const invalid = (id: string | number | null, message: string): Record<string, unknown> => ({
+      jsonrpc: '2.0',
+      id,
+      error: { code: -32600, message },
+    });
+    // A line that is valid JSON but not a JSON-RPC request object
+    // (null, a number, a string, a batch array) is an invalid
+    // request with a -32600 answer, never a crash and never silence.
+    if (!isPlainObject(request)) {
+      return invalid(null, 'Invalid request: each line must be a JSON-RPC request object.');
+    }
+    const rawId = 'id' in request ? request.id : undefined;
+    const idValid =
+      typeof rawId === 'string' || (typeof rawId === 'number' && Number.isFinite(rawId));
+    if (request.jsonrpc !== '2.0') {
+      return invalid(
+        idValid ? (rawId as string | number) : null,
+        'Invalid request: the jsonrpc field must be "2.0".',
+      );
+    }
+    if (typeof request.method !== 'string' || request.method.length === 0) {
+      return invalid(
+        idValid ? (rawId as string | number) : null,
+        'Invalid request: the method field must be a non-empty string.',
+      );
+    }
+    if ('id' in request && !idValid) {
+      return invalid(
+        null,
+        'Invalid request: the id must be a string or a number. Notifications leave the id out entirely.',
+      );
+    }
+    if (rawId === undefined) {
+      // A notification: nothing to answer, and nothing to execute.
       return null;
     }
+    const id = rawId as string | number;
+    const method = request.method;
+    const params = request.params;
     const reply = (result: unknown): Record<string, unknown> => ({ jsonrpc: '2.0', id, result });
     const replyError = (code: number, message: string): Record<string, unknown> => ({
       jsonrpc: '2.0',
       id,
       error: { code, message },
     });
+    if (params !== undefined && !isPlainObject(params)) {
+      return replyError(-32602, 'Invalid params: params must be an object.');
+    }
     switch (method) {
-      case 'initialize':
+      case 'initialize': {
+        const wanted = params?.protocolVersion;
         return reply({
           protocolVersion:
-            typeof params?.protocolVersion === 'string' ? params.protocolVersion : PROTOCOL_VERSION,
+            typeof wanted === 'string' && SUPPORTED_PROTOCOL_VERSIONS.includes(wanted)
+              ? wanted
+              : PROTOCOL_VERSION,
           capabilities: { tools: {} },
           serverInfo: { name: 'pageglean', version: VERSION },
         });
+      }
       case 'ping':
         return reply({});
       case 'tools/list':
         return reply({ tools: MCP_TOOLS });
       case 'tools/call': {
-        const name = typeof params?.name === 'string' ? params.name : '';
-        const args =
-          params?.arguments !== null && typeof params?.arguments === 'object'
-            ? (params.arguments as Record<string, unknown>)
-            : {};
+        const name = params?.name;
+        if (typeof name !== 'string' || name.length === 0) {
+          return replyError(-32602, 'Invalid params: tools/call needs the tool name as a string in params.name.');
+        }
+        if (params?.arguments !== undefined && !isPlainObject(params.arguments)) {
+          return replyError(
+            -32602,
+            'Invalid params: params.arguments must be an object holding the tool arguments.',
+          );
+        }
+        const args = (params?.arguments ?? {}) as Record<string, unknown>;
         try {
           const result = await this.callTool(name, args);
           return reply({
@@ -707,7 +895,7 @@ class McpServer {
         }
       }
       default:
-        return replyError(-32601, `Method not found: ${String(method ?? '')}`);
+        return replyError(-32601, `Method not found: ${method}`);
     }
   }
 }
@@ -739,7 +927,25 @@ function main(): void {
         );
         return;
       }
-      const response = await server.handle(request);
+      let response: Record<string, unknown> | null;
+      try {
+        response = await server.handle(request);
+      } catch (error) {
+        // One bad line must never take the server down for the rest
+        // of the session.
+        process.stderr.write(
+          `pageglean-mcp: request failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,
+        );
+        const rawId =
+          request !== null && typeof request === 'object' && !Array.isArray(request)
+            ? (request as JsonRpcRequest).id
+            : null;
+        response = {
+          jsonrpc: '2.0',
+          id: typeof rawId === 'string' || typeof rawId === 'number' ? rawId : null,
+          error: { code: -32603, message: 'Internal error: the request could not be handled.' },
+        };
+      }
       if (response !== null) {
         process.stdout.write(`${JSON.stringify(response)}\n`);
       }

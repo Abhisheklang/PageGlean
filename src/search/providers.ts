@@ -82,7 +82,14 @@ export function operatorKeyFor(
   provider: Exclude<SearchProviderName, 'bing'>,
   env: NodeJS.ProcessEnv = process.env,
 ): string | null {
-  const key = env[PROVIDER_ENV[provider].key]?.trim();
+  const entry = PROVIDER_ENV[provider];
+  if (!entry) {
+    throw new ScrapeError(
+      'INVALID_REQUEST',
+      `The provider "${String(provider)}" is not a search provider. Use auto, bing, brave, tavily or exa.`,
+    );
+  }
+  const key = env[entry.key]?.trim();
   return key ? key : null;
 }
 

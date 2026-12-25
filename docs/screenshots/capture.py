@@ -2,26 +2,29 @@
 """Captures the README screenshots and the playground recording.
 
 Runs the real app (via capture-server.ts) against the test fixture
-site, drives the playground in Chromium at 1280x860, and writes:
+site, drives the playground in Chromium at 1440x1000, and writes the
+set the README carries:
 
-  settings.png          the Settings section: the API key and admin
-                        token fields, the server address, and the AI
-                        section reporting no provider configured
-  dashboard-keys.png    the Keys section with one key created
-  scrape-result.png     a finished scrape of the fixture article
-  crawl-view.png        a finished crawl of the fixture site
-  jobs.png              the Jobs section with the finished crawl
-  schema-builder.png    the Extract view's schema builder, with a
-                        finished extraction under it
-  playground-scrape.mp4 a recording of one scrape being run
-
-Six screenshots and one recording: the set the README carries.
+  scrape.png              the Scrape view, form and Scrape button
+  crawl.png               the Crawl view, form and recent addresses
+  extract.png             the Extract view and the schema builder
+  jobs.png                the Jobs view with one finished crawl
+  settings.png            the Settings view, no key or token filled in
+  endpoints.png           the API endpoints view
+  playground-scrape.mp4   a recording of one scrape being run
+  playground-scrape.gif   the same recording as a GIF, same size
 
 Every capture is of the running application; nothing is mocked up.
-The first visit in each browser shows the welcome tour, which the
-captures skip the way a returning user would not see it. The video
-comes out of Playwright as a .webm and is converted with ffmpeg. Run
-from the repo root with the workspace Playwright Python:
+One crawl of the fixture site is run first so Jobs and the recent
+addresses show real entries, then the page is reloaded so no result
+panel is left open. Each screenshot is taken at a scroll offset
+chosen so the bottom edge falls in the gap between sections: no
+button, heading, or sentence is cut in half. The welcome tour is
+marked seen before the first page load, the way a returning user's
+browser would have it, so the recording opens on the Scrape view
+with the preset dropdown closed. The video comes out of Playwright
+as a .webm and is converted with ffmpeg. Run from the repo root
+with the workspace Playwright Python:
 
   PLAYWRIGHT_BROWSERS_PATH=~/workspace/tools/pw-browsers \
     ~/workspace/tools/pwenv/bin/python docs/screenshots/capture.py
@@ -30,6 +33,7 @@ from the repo root with the workspace Playwright Python:
 import json
 import os
 import pathlib
+import shutil
 import signal
 import subprocess
 import time
@@ -39,7 +43,9 @@ from playwright.sync_api import sync_playwright
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 OUT = ROOT / "docs" / "screenshots"
 URLS_FILE = pathlib.Path("/tmp/pg-capture-urls.json")
+DATA_DIR = pathlib.Path("/tmp/pg-capture-data")
 VIDEO_DIR = pathlib.Path("/tmp/pg-capture-video")
+VIEWPORT = {"width": 1440, "height": 1000}
 
 
 def wait_for_urls():
@@ -50,7 +56,7 @@ def wait_for_urls():
     raise RuntimeError("the capture server did not start")
 
 
-def poll_text(page, selector, needle, timeout_s=40):
+def poll_text(page, selector, needle, timeout_s=60):
     deadline = time.time() + timeout_s
     while time.time() < deadline:
         if needle in page.locator(selector).inner_text():
@@ -59,20 +65,19 @@ def poll_text(page, selector, needle, timeout_s=40):
     raise RuntimeError(f"timed out waiting for {needle!r} in {selector}")
 
 
-def choose_dropdown(page, selector, value):
-    """Pick a value in one of the playground's custom dropdowns."""
-    page.click(selector + " .pg-dropdown-trigger")
-    page.click(f'{selector} .pg-dropdown-list li[data-value="{value}"]')
-
-
-def skip_tour(page):
-    if page.locator("#tour").is_visible():
-        page.click("#tour-skip")
-        page.wait_for_selector("#tour", state="hidden")
+def shoot(page, name, scroll_top):
+    page.evaluate(
+        "top => window.scrollTo({ top, behavior: 'instant' })", scroll_top
+    )
+    page.wait_for_timeout(400)
+    page.screenshot(path=str(OUT / name))
+    print(f"wrote {name}")
 
 
 def main():
     URLS_FILE.unlink(missing_ok=True)
+    shutil.rmtree(DATA_DIR, ignore_errors=True)
+    shutil.rmtree(VIDEO_DIR, ignore_errors=True)
     server = subprocess.Popen(
         ["npx", "tsx", "docs/screenshots/capture-server.ts"],
         cwd=ROOT,
@@ -85,114 +90,102 @@ def main():
         app, fixture = urls["app"], urls["fixture"]
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
-            page = browser.new_page(viewport={"width": 1280, "height": 860})
+            context = browser.new_context(viewport=VIEWPORT)
+            context.add_init_script(
+                "localStorage.setItem('pageglean-tour-seen', '1')"
+            )
+            page = context.new_page()
             page.goto(app)
-            skip_tour(page)
+            page.wait_for_timeout(600)
 
-            # Settings first: the admin token is saved there, and the
-            # Keys section then signs in with it.
-            page.click("#section-settings")
-            page.fill("#settings-admin-token", "capture-admin")
-            page.keyboard.press("Tab")
-            page.wait_for_timeout(400)
-            # Back to the very top before the full-page capture: the
-            # fill above scrolls the token field into view, and a
-            # capture taken from there crops the Settings heading.
-            page.evaluate("window.scrollTo(0, 0)")
-            page.wait_for_timeout(200)
-            page.screenshot(path=str(OUT / "settings.png"), full_page=True)
-            print("wrote settings.png")
-
-            # The Keys dashboard, signed in, with one key created.
-            page.click("#section-keys")
-            page.click("#keys-signin")
-            page.wait_for_selector("#keys-signed-in:not([hidden])")
-            page.fill("#key-name-input", "Production")
-            page.click("#key-create-submit")
-            poll_text(page, "#keys-output", "Production")
-            page.wait_for_timeout(400)
-            page.screenshot(path=str(OUT / "dashboard-keys.png"), full_page=True)
-            print("wrote dashboard-keys.png")
-
-            # A finished scrape of the fixture article.
-            page.click("#section-play")
-            page.click("#tab-scrape")
-            page.fill("#url-input", fixture + "/article")
-            page.click("#submit-button")
-            poll_text(page, "#output", "Gardens of the North")
-            page.locator("#output").scroll_into_view_if_needed()
-            page.wait_for_timeout(300)
-            page.screenshot(path=str(OUT / "scrape-result.png"))
-            print("wrote scrape-result.png")
-
-            # A finished crawl of the fixture site.
+            # One real crawl of the fixture site, so Jobs lists a
+            # finished job and the recent addresses hold its address.
             page.click("#tab-crawl")
             page.fill("#crawl-url-input", fixture + "/")
-            page.fill("#crawl-max-pages", "5")
             page.click("#crawl-submit")
-            poll_text(page, "#crawl-status", "Job done.", timeout_s=60)
-            page.locator("#crawl-output").scroll_into_view_if_needed()
-            page.wait_for_timeout(300)
-            page.screenshot(path=str(OUT / "crawl-view.png"))
-            print("wrote crawl-view.png")
+            poll_text(page, "#crawl-status", "Job done.")
+            page.reload()
+            page.wait_for_timeout(800)
 
-            # The same crawl, listed in the Jobs section.
+            page.click("#section-play")
+            page.click("#tab-scrape")
+            page.wait_for_timeout(400)
+            shoot(page, "scrape.png", 0)
+
+            page.click("#tab-crawl")
+            page.wait_for_timeout(400)
+            shoot(page, "crawl.png", 65)
+
+            page.click("#tab-extract")
+            page.wait_for_timeout(400)
+            shoot(page, "extract.png", 75)
+
             page.click("#section-jobs")
             poll_text(page, "#jobs-output", "done")
-            page.wait_for_timeout(300)
-            page.screenshot(path=str(OUT / "jobs.png"), full_page=True)
-            print("wrote jobs.png")
+            shoot(page, "jobs.png", 125)
 
-            # The schema builder, with a finished extraction under it.
-            page.click("#section-play")
-            page.click("#tab-extract")
-            page.fill("#extract-url-input", fixture + "/product")
-            # Reduce the builder's starting fields to one row (the
-            # builder keeps at least one field by design), reuse that
-            # row for the first field, and add the second.
-            while page.locator(".schema-field-remove").count() > 1:
-                page.locator(".schema-field-remove").first.click()
-            first = page.locator(".schema-builder-row").nth(0)
-            first.locator(".schema-field-name").fill("title")
-            choose_dropdown(page, ".schema-builder-row >> nth=0 >> .schema-field-type", "string")
-            page.click("#schema-add-field")
-            second = page.locator(".schema-builder-row").nth(1)
-            second.locator(".schema-field-name").fill("price")
-            choose_dropdown(page, ".schema-builder-row >> nth=1 >> .schema-field-type", "number")
-            page.click("#extract-submit")
-            poll_text(page, "#extract-output", "129.95")
-            page.locator("#extract-form").scroll_into_view_if_needed()
-            page.wait_for_timeout(300)
-            page.screenshot(path=str(OUT / "schema-builder.png"))
-            print("wrote schema-builder.png")
+            # Settings with nothing filled in: the API key field
+            # shows only its pg-... placeholder and the admin token
+            # field is empty, so no secret reaches the capture.
+            page.click("#section-settings")
+            page.wait_for_timeout(600)
+            shoot(page, "settings.png", 115)
 
-            # The recording: one scrape, run at reading pace.
+            page.click("#section-endpoints")
+            poll_text(page, "#endpoints-status", "endpoints read")
+            shoot(page, "endpoints.png", 14)
+            context.close()
+
+            # The recording: one scrape, run at reading pace, then a
+            # smooth scroll down to the result.
             VIDEO_DIR.mkdir(parents=True, exist_ok=True)
             context = browser.new_context(
-                viewport={"width": 1280, "height": 800},
+                viewport=VIEWPORT,
                 record_video_dir=str(VIDEO_DIR),
-                record_video_size={"width": 1280, "height": 800},
+                record_video_size=VIEWPORT,
+            )
+            context.add_init_script(
+                "localStorage.setItem('pageglean-tour-seen', '1')"
             )
             video_page = context.new_page()
             video_page.goto(app)
-            skip_tour(video_page)
-            video_page.wait_for_timeout(800)
-            video_page.type("#url-input", fixture + "/article", delay=45)
+            video_page.wait_for_timeout(700)
+            video_page.type("#url-input", fixture + "/article", delay=30)
             video_page.wait_for_timeout(400)
             video_page.click("#submit-button")
             poll_text(video_page, "#output", "Gardens of the North")
-            video_page.wait_for_timeout(1800)
+            video_page.wait_for_timeout(500)
+            video_page.evaluate(
+                """() => {
+                  const out = document.getElementById('output');
+                  const top = out.getBoundingClientRect().top
+                    + window.scrollY - 90;
+                  window.scrollTo({ top, behavior: 'smooth' });
+                }"""
+            )
+            video_page.wait_for_timeout(2200)
             context.close()
             browser.close()
 
         webm = next(VIDEO_DIR.glob("*.webm"))
         mp4 = OUT / "playground-scrape.mp4"
         subprocess.run(
-            ["ffmpeg", "-y", "-i", str(webm), "-movflags", "+faststart",
-             "-pix_fmt", "yuv420p", str(mp4)],
+            ["ffmpeg", "-y", "-ss", "0.75", "-i", str(webm), "-movflags", "+faststart",
+             "-pix_fmt", "yuv420p", "-c:v", "libx264", "-crf", "26",
+             "-preset", "slow", str(mp4)],
             check=True, capture_output=True,
         )
         print("wrote playground-scrape.mp4")
+        gif = OUT / "playground-scrape.gif"
+        subprocess.run(
+            ["ffmpeg", "-y", "-ss", "0.75", "-i", str(webm), "-filter_complex",
+             "[0:v]fps=8,scale=1440:-1:flags=lanczos,split[a][b];"
+             "[a]palettegen=max_colors=64[p];"
+             "[b][p]paletteuse=dither=none",
+             str(gif)],
+            check=True, capture_output=True,
+        )
+        print("wrote playground-scrape.gif")
     finally:
         # The whole process group: terminating only the npx wrapper
         # leaves the tsx child holding the port.

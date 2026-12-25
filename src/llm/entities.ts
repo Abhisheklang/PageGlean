@@ -11,6 +11,8 @@
 // merged on a guess: "North Peak" and "North Peak Supply" normalise
 // differently and stay apart.
 
+import { ScrapeError } from '../guard/errors.js';
+
 export interface EntityInput {
   url?: string;
   data: Record<string, unknown>;
@@ -64,6 +66,29 @@ interface GroupWork {
 // items. Numbers, booleans and nested objects are not entity names
 // and are skipped.
 export function groupEntities(inputs: EntityInput[]): EntitiesResult {
+  if (!Array.isArray(inputs) || inputs.length === 0) {
+    throw new ScrapeError(
+      'INVALID_REQUEST',
+      'The extractions argument must be a list of extraction results, each an object with a data map.',
+    );
+  }
+  for (const [index, input] of inputs.entries()) {
+    if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+      throw new ScrapeError(
+        'INVALID_REQUEST',
+        `extractions[${index}] must be an object with a data map, for example {"data": {"name": "North Peak"}}.`,
+      );
+    }
+    if (input.data === null || typeof input.data !== 'object' || Array.isArray(input.data)) {
+      throw new ScrapeError(
+        'INVALID_REQUEST',
+        `extractions[${index}].data must be an object map of field names to values, not ${Array.isArray(input.data) ? 'a list' : typeof input.data}.`,
+      );
+    }
+    if (input.url !== undefined && typeof input.url !== 'string') {
+      throw new ScrapeError('INVALID_REQUEST', `extractions[${index}].url must be a string.`);
+    }
+  }
   const byField = new Map<string, Map<string, GroupWork>>();
   let sequence = 0;
 
