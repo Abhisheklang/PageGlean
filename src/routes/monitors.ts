@@ -202,9 +202,9 @@ export function registerMonitorRoutes(app: Express, deps: MonitorRoutesDeps): vo
     try {
       const monitor = await loadMonitor(request, response);
       if (!monitor) return;
-      await store.removeMonitor(monitor.id);
+      const { schedulesDeleted } = await store.removeMonitor(monitor.id);
       logEvent('info', 'monitor_deleted', { requestId: requestIdOf(response), monitorId: monitor.id });
-      response.json({ deleted: true, id: monitor.id });
+      response.json({ deleted: true, id: monitor.id, schedulesDeleted });
     } catch (error) {
       next(error);
     }

@@ -1,5 +1,6 @@
 # Runs the test suites on every push and pull request: the server
-# suite at the repository root and the SDK suite under sdk/. Every
+# suite at the repository root, the TypeScript SDK suite under sdk/,
+# and the Python SDK suite under sdk/python/. Every
 # action is pinned to a full commit hash; the version in the trailing
 # comment is the release that hash belongs to. Tests that need the
 # Playwright browser stack skip themselves when it is not installed,
@@ -30,6 +31,12 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      # The build only typechecks what tsconfig.build.json includes.
+      # This checks the whole tree the root tsconfig covers: src,
+      # tests, scripts, and the SDK sources and tests.
+      - name: Typecheck
+        run: npx tsc --noEmit -p tsconfig.json
 
       - name: Build
         run: npm run build
@@ -67,3 +74,25 @@ jobs:
       - name: Test
         working-directory: sdk
         run: npm test
+
+  python-sdk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+
+      - name: Install the Python SDK
+        working-directory: sdk/python
+        run: python -m pip install --editable .
+
+      # The suite stubs the HTTP server itself, so no PageGlean
+      # server needs to be running for it.
+      - name: Test
+        working-directory: sdk/python
+        run: python -m unittest discover --start-directory tests --verbose

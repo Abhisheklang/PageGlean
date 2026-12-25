@@ -428,6 +428,12 @@ export function applyPreset(controls: PageControls): PageControls {
     },
   };
   const base = presets[controls.preset];
+  if (!base) {
+    throw new ScrapeError(
+      'INVALID_REQUEST',
+      `The preset "${String(controls.preset)}" is not one of the four presets. Use reader, index, research or agent, or leave preset out.`,
+    );
+  }
   const output: OutputOptions = { ...base, ...(controls.output ?? {}) };
   if (base.retention && controls.output?.retention) {
     output.retention = { ...base.retention, ...controls.output.retention };

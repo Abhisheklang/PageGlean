@@ -294,6 +294,30 @@ export class SearchService {
     ownerKeyId: string | null = null,
     options: SearchOptions = {},
   ): Promise<SearchOutcome> {
+    if (
+      options.provider !== undefined &&
+      !['auto', 'bing', 'brave', 'tavily', 'exa'].includes(options.provider)
+    ) {
+      throw new ScrapeError(
+        'INVALID_REQUEST',
+        `The provider "${String(options.provider)}" is not a search provider. Use auto, bing, brave, tavily or exa.`,
+      );
+    }
+    if (options.mode !== undefined && !['web', 'news', 'images'].includes(options.mode)) {
+      throw new ScrapeError(
+        'INVALID_REQUEST',
+        `The mode "${String(options.mode)}" is not a search mode. Use web, news or images.`,
+      );
+    }
+    if (
+      options.freshness !== undefined &&
+      !['day', 'week', 'month', 'year'].includes(options.freshness)
+    ) {
+      throw new ScrapeError(
+        'INVALID_REQUEST',
+        `The freshness "${String(options.freshness)}" is not a freshness window. Use day, week, month or year.`,
+      );
+    }
     const mode: SearchMode = options.mode ?? 'web';
     const snippetOnly = options.snippetOnly === true;
     const providerQuery: ProviderQuery = {

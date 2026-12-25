@@ -153,7 +153,19 @@ const MAX_MHTML_BYTES = 10 * 1024 * 1024;
 // never exits must not hold a scrape open for ever. The grace period can
 // be shortened through the environment, which the security tests use so
 // the kill deadline does not take half a minute to prove.
-const HELPER_GRACE_MS = Number(process.env.PAGEGLEAN_RENDERER_GRACE_MS ?? 15_000);
+export const DEFAULT_RENDERER_GRACE_MS = 15_000;
+
+// A non-numeric or negative setting falls back to the default
+// instead of becoming NaN, which would make the kill deadline
+// never fire.
+export function rendererGraceMs(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.PAGEGLEAN_RENDERER_GRACE_MS;
+  if (raw === undefined || raw.trim() === '') return DEFAULT_RENDERER_GRACE_MS;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : DEFAULT_RENDERER_GRACE_MS;
+}
+
+const HELPER_GRACE_MS = rendererGraceMs();
 const MAX_HELPER_OUTPUT = 64 * 1024 * 1024;
 
 function helperPath(): string {

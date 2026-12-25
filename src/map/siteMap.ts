@@ -477,8 +477,10 @@ export class MapService {
       certificateTransparency: 0,
     };
     const subdomains = new Set<string>(ctHosts.filter((host) => host !== seed.hostname));
+    let cutByLimit = false;
     const consider = async (url: string, source: MapSourceName) => {
-      if (inMerged.has(url) || merged.length >= limit) return;
+      if (inMerged.has(url)) return;
+      if (merged.length >= limit) { cutByLimit = true; return; }
       let parsed: URL;
       try {
         parsed = new URL(url);
@@ -499,14 +501,7 @@ export class MapService {
     for (const url of feedUrls) await consider(url, 'feeds');
     for (const url of ctUrls) await consider(url, 'certificateTransparency');
 
-    const candidates =
-      sitemapUrls.length +
-      robotsUrls.length +
-      walked.size +
-      commonPathUrls.length +
-      feedUrls.length +
-      ctUrls.length;
-    const truncated = walkTruncated || candidates > merged.length;
+    const truncated = walkTruncated || cutByLimit;
     return {
       url: rawUrl,
       count: merged.length,

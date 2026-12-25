@@ -167,4 +167,27 @@ describe('schedules', () => {
     });
     expect(status).toBe(404);
   });
+
+  it('deleting a monitor deletes its schedules with it', async () => {
+    const created = await postJson(app.baseUrl, '/api/monitors', {
+      url: `${fixtures.baseUrl}/watched`,
+      intervalMs: 60000,
+    });
+    const monitorId = created.json.monitor.id as string;
+    const scheduleCreated = await postJson(app.baseUrl, '/api/schedules', {
+      kind: 'monitor',
+      monitorId,
+      intervalMs: 1800000,
+    });
+    expect(scheduleCreated.status).toBe(201);
+    const scheduleId = scheduleCreated.json.schedule.id as string;
+
+    const removed = await fetch(`${app.baseUrl}/api/monitors/${monitorId}`, { method: 'DELETE' });
+    expect(removed.status).toBe(200);
+    const removedJson = (await removed.json()) as { schedulesDeleted?: number };
+    expect(removedJson.schedulesDeleted).toBe(1);
+
+    const list = await getJson('/api/schedules');
+    expect(list.json.schedules.some((entry: any) => entry.id === scheduleId)).toBe(false);
+  });
 });

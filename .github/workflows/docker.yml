@@ -1,5 +1,6 @@
-# Builds the PageGlean image on a GitHub runner, smoke tests the running
-# container, and only then publishes the image to GHCR with a software
+# Runs the server test suite first, then builds the PageGlean image on
+# a GitHub runner, smoke tests the running container, and only then
+# publishes the image to GHCR with a software
 # bill of materials attached. Every action is pinned to a full commit
 # hash; the version in the trailing comment is the release that hash
 # belongs to.
@@ -16,7 +17,38 @@ permissions:
   packages: write
 
 jobs:
+  # The image is only built and published from a commit whose server
+  # suite passes. This mirrors the server job in test.yml so the
+  # Docker workflow stays self-contained, including on manual runs.
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npx tsc --noEmit -p tsconfig.json
+
+      - name: Build
+        run: npm run build
+
+      - name: Test
+        run: npm test
+
   docker:
+    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

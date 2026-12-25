@@ -180,7 +180,7 @@ curl -X POST http://localhost:3000/api/extract \
 
 The schema is a JSON object with `type: "object"` and a `fields` map. Each field has a `type`: `string`, `number`, `boolean`, `array` (with an `items` type of string, number or boolean), or `object` with its own nested `fields`. A field may carry a `description`, which the extractor uses as extra wording to look for, or one locator instead of label matching: a CSS `selector`, an `xpath`, a `regex` (its first group when it has one), or a `collect` selector naming a repeating element whose items fill an array field. A schema holds at most 50 fields, nested at most 4 levels deep.
 
-The filling of fields is deterministic: no language model invents values. The engine looks, in order, at the page's JSON-LD blocks, its microdata, its OpenGraph and other meta tags, its tables, and finally its visible text, matching field names and descriptions against headings, definition lists, table rows and labelled values. The response holds:
+By default the filling of fields is deterministic: no language model invents values. The one exception is the explicit `mode: "llm-filled"` opt-in described below, where a configured model is offered only the fields the deterministic engine left missing. The engine looks, in order, at the page's JSON-LD blocks, its microdata, its OpenGraph and other meta tags, its tables, and finally its visible text, matching field names and descriptions against headings, definition lists, table rows and labelled values. The response holds:
 
 - `data`: the extracted object. A field that could not be found is null, never a guess.
 - `fieldSources`: where each found field came from: `json-ld`, `microdata`, `meta`, `table`, `text`, or `recipe` (see [Recipes](#recipes)).
@@ -396,9 +396,9 @@ Scrape and extract accept `includeEmbeddings: true`. PageGlean then sends the pa
 
 - `PAGEGLEAN_EMBEDDINGS_BASE_URL`: the endpoint's base URL; PageGlean POSTs to `<base>/embeddings`.
 - `PAGEGLEAN_EMBEDDINGS_MODEL`: the model name sent with the request and recorded in the response.
-- `PAGEGLEAN_EMBEDDINGS_API_KEY`: optional; sent as a Bearer token when set.
+- `PAGEGLEAN_EMBEDDINGS_API_KEY`: the key, sent as a Bearer token. It is required together with the base URL and model below, unless the Ollama preset (`PAGEGLEAN_LLM_PROVIDER=ollama`) supplies the defaults.
 
-All three of base URL and model must be set together; a partial setup stops the server at startup with an error naming what is missing. When no endpoint is configured, `includeEmbeddings` does not fail the request: the response carries no embeddings and the warnings say plainly that no endpoint is configured. Vectors are never invented locally.
+All three of base URL, API key and model must be set together (the Ollama preset is the one exception, as it fills in local defaults); a partial setup stops the server at startup with an error naming what is missing. When no endpoint is configured, `includeEmbeddings` does not fail the request: the response carries no embeddings and the warnings say plainly that no endpoint is configured. Vectors are never invented locally.
 
 ## Language model features
 
@@ -612,7 +612,7 @@ All configuration is through environment variables.
 | `PAGEGLEAN_RATE_LIMIT_MAX` | `60` | Requests accepted from one source address inside the rate window. Requests past the limit get a 429. |
 | `PAGEGLEAN_RATE_LIMIT_WINDOW_MS` | `60000` | The rate window length, in milliseconds. |
 | `PAGEGLEAN_RENDERER_PYTHON` | `python3` | Python executable used for the browser render helper. |
-| `PAGEGLEAN_RENDERER_GRACE_MS` | `5000` | How long a render may run past its timeout before the renderer process is stopped. |
+| `PAGEGLEAN_RENDERER_GRACE_MS` | `15000` | How long a render may run past its timeout before the renderer process is stopped. |
 | `PAGEGLEAN_MAX_CONCURRENT_JOBS` | `2` | How many crawl and batch jobs may run at the same time. |
 | `PAGEGLEAN_JOB_TTL_MS` | `1800000` | How long a finished job is kept after it ends, in milliseconds. |
 | `PAGEGLEAN_MAX_STORED_JOBS` | `100` | How many jobs the store keeps. The oldest finished jobs are dropped past this. |
@@ -644,8 +644,8 @@ All configuration is through environment variables.
 | `PAGEGLEAN_AUTH_FAIL_LIMIT_MAX` | `20` | Failed API key presentations one source may make inside a minute before that tier answers 429. |
 | `PAGEGLEAN_WEBHOOK_MAX_ATTEMPTS` | `3` | Total delivery attempts for one webhook event before the delivery is recorded as failed. |
 | `PAGEGLEAN_WEBHOOK_TIMEOUT_MS` | `10000` | Timeout for one webhook delivery attempt, in milliseconds. |
-| `PAGEGLEAN_EMBEDDINGS_BASE_URL` | unset | Base URL of an OpenAI-compatible embeddings endpoint. Must be set together with PAGEGLEAN_EMBEDDINGS_MODEL. |
-| `PAGEGLEAN_EMBEDDINGS_API_KEY` | unset | Key for the embeddings endpoint, sent as a Bearer token when set. |
+| `PAGEGLEAN_EMBEDDINGS_BASE_URL` | unset | Base URL of an OpenAI-compatible embeddings endpoint. Must be set together with PAGEGLEAN_EMBEDDINGS_API_KEY and PAGEGLEAN_EMBEDDINGS_MODEL, unless the Ollama preset supplies the defaults. |
+| `PAGEGLEAN_EMBEDDINGS_API_KEY` | unset | Key for the embeddings endpoint, sent as a Bearer token. Required with the base URL and model, unless the Ollama preset supplies the defaults. |
 | `PAGEGLEAN_EMBEDDINGS_MODEL` | unset | Embeddings model name, sent with each request and recorded in responses. |
 | `PAGEGLEAN_LLM_BASE_URL` | unset | Base URL of an OpenAI-compatible chat endpoint for the language model features. Must be set together with PAGEGLEAN_LLM_API_KEY and PAGEGLEAN_LLM_MODEL. |
 | `PAGEGLEAN_LLM_API_KEY` | unset | Key for the chat endpoint, sent to that endpoint only as a Bearer token. |

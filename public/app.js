@@ -386,6 +386,23 @@
     }
     box.append(Object.assign(el('p', code), { className: 'code' }));
     output.append(box);
+    // The error box sits under a long form, often below the fold:
+    // name the failure on the section status line (callers clear
+    // that line right after this returns, so set it a tick later)
+    // and bring the box into view when it is off screen.
+    const panel = output.closest('section') || output.parentElement;
+    const statusLine = panel ? panel.querySelector('.status') : null;
+    if (statusLine) {
+      queueMicrotask(() => {
+        statusLine.textContent = 'Failed. The error is shown below.';
+      });
+    }
+    requestAnimationFrame(() => {
+      const rect = box.getBoundingClientRect();
+      if (rect.top < 0 || rect.bottom > window.innerHeight) {
+        box.scrollIntoView({ block: 'center' });
+      }
+    });
   }
 
   // The plain next step for a failure inside a job's results, read
@@ -724,7 +741,7 @@
       }
       const panel = document.getElementById('setup-prompt');
       panel.hidden = false;
-      panel.scrollIntoView({ block: 'nearest' });
+      panel.scrollIntoView({ block: 'start' });
     });
   }
 
@@ -914,6 +931,12 @@
     const line = document.getElementById('server-status');
     const dot = document.getElementById('status-dot');
     const text = document.getElementById('status-text');
+    if (!navigator.onLine) {
+      dot.className = 'status-dot down';
+      text.textContent = 'Offline';
+      line.title = 'This browser is offline, so the server cannot be reached.';
+      return;
+    }
     let up = false;
     try {
       const health = await fetch('/health');
@@ -939,6 +962,8 @@
     void loadConfigSummary().then(() => updateServerStatus());
   }
   void updateServerStatus();
+  window.addEventListener('offline', () => void updateServerStatus());
+  window.addEventListener('online', () => void updateServerStatus());
 
   // --- Sidebar count badges -------------------------------------------------
   //
@@ -1001,6 +1026,7 @@
   let jumpActive = -1;
 
   function closeJump() {
+    jumpInput.value = '';
     jumpList.hidden = true;
     jumpInput.setAttribute('aria-expanded', 'false');
     jumpActive = -1;
@@ -1361,7 +1387,7 @@
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const url = input.value.trim();
-    if (!url) return;
+    if (!url) { status.textContent = 'Enter a web page address first.'; input.focus(); return; }
     const actions = readActionRows();
     if (actions === null) {
       status.textContent = 'Fix the browser actions first.';
@@ -1379,7 +1405,7 @@
         status.textContent = '';
       } else {
         showResult(data);
-        recordRecent(url, 'scrape');
+        if (!(data.status >= 400)) recordRecent(url, 'scrape');
         status.textContent = 'Done.';
       }
     } catch (error) {
@@ -1447,6 +1473,7 @@
 
     const removeButton = el('button', 'Remove action');
     removeButton.type = 'button';
+    removeButton.className = 'quiet';
     removeButton.addEventListener('click', () => {
       row.remove();
       refreshPlaygroundTools();
@@ -1535,7 +1562,7 @@
     output.append(section);
   }
 
-  async function runJob(kind, body, controls) {
+  async function runJob(kind, body, controls, onPages) {
     const { button: jobButton, status: jobStatus, output: jobOutput } = controls;
     jobButton.disabled = true;
     jobOutput.replaceChildren();
@@ -1559,6 +1586,7 @@
           const resultsFetch = await getJson('/api/' + kind + '/' + id + '/results');
           const results = resultsFetch.data;
           showJobResults(jobOutput, results);
+          if (onPages && results.pages && results.pages.length > 0) onPages();
           jobStatus.textContent =
             'Job ' + summary.status + '.' + (summary.note ? ' ' + summary.note : '');
           break;
@@ -1578,8 +1606,7 @@
   crawlForm.addEventListener('submit', (event) => {
     event.preventDefault();
     const url = document.getElementById('crawl-url-input').value.trim();
-    if (!url) return;
-    recordRecent(url, 'crawl');
+    if (!url) { document.getElementById('crawl-status').textContent = 'Enter a site address first.'; return; }
     const goal = document.getElementById('crawl-goal').value.trim();
     const budgetTokens = Number(document.getElementById('crawl-budget-tokens').value);
     runJob('crawl', {
@@ -1596,7 +1623,7 @@
       button: document.getElementById('crawl-submit'),
       status: document.getElementById('crawl-status'),
       output: document.getElementById('crawl-output'),
-    });
+    }, () => recordRecent(url, 'crawl'));
   });
 
   const batchForm = document.getElementById('batch-form');
@@ -1606,7 +1633,7 @@
       .split('\n')
       .map((line) => line.trim())
       .filter((line) => line !== '');
-    if (urls.length === 0) return;
+    if (urls.length === 0) { document.getElementById('batch-status').textContent = 'Enter at least one web page address first.'; return; }
     runJob('batch', { urls }, {
       button: document.getElementById('batch-submit'),
       status: document.getElementById('batch-status'),
@@ -1623,7 +1650,7 @@
     const mapStatus = document.getElementById('map-status');
     const mapOutput = document.getElementById('map-output');
     const url = document.getElementById('map-url-input').value.trim();
-    if (!url) return;
+    if (!url) { mapStatus.textContent = 'Enter a site address first.'; return; }
     mapButton.disabled = true;
     mapStatus.textContent = 'Reading the sitemap and walking the site...';
     mapOutput.replaceChildren();
@@ -1641,7 +1668,9 @@
         const section = el('section');
         section.className = 'result';
         section.append(el('h2', data.count + ' URLs found'));
-        const meta = el('p', data.fromSitemap + ' from the sitemap, ' + data.fromWalk + ' from walking links' + (data.truncated ? '. The list was cut at the limit.' : '.'));
+        const mapLimit = Number(document.getElementById('map-limit').value) || 1000;
+        const cutAtLimit = data.truncated && data.count >= mapLimit;
+        const meta = el('p', data.fromSitemap + ' from the sitemap, ' + data.fromWalk + ' from walking links' + (cutAtLimit ? '. The list was cut at the limit.' : '.'));
         meta.className = 'page-meta';
         section.append(meta);
         const list = el('ul');
@@ -1728,7 +1757,7 @@
     const extractStatus = document.getElementById('extract-status');
     const extractOutput = document.getElementById('extract-output');
     const url = document.getElementById('extract-url-input').value.trim();
-    if (!url) return;
+    if (!url) { extractStatus.textContent = 'Enter a web page address first.'; return; }
     const fieldLines = document.getElementById('extract-fields-input').value
       .split('\n')
       .map((line) => line.trim())
@@ -1792,6 +1821,7 @@
         extractStatus.textContent = '';
       } else {
         extractOutput.append(renderExtractResult(data));
+        extractOutput.scrollIntoView({ block: 'start' });
         if (fieldsMode && data.schemaSource === 'deterministic' &&
             configSummary && !configSummary.llm.configured) {
           extractStatus.textContent =
@@ -2375,7 +2405,7 @@
       return {
         method: 'POST',
         path: '/api/scrape',
-        body: scrapeRequestBody(controlValue('url-input').trim(), actions),
+        body: scrapeRequestBody(controlValue('url-input').trim() || 'https://example.com/article', actions),
       };
     }
     if (view === 'crawl') {
@@ -2383,7 +2413,7 @@
         method: 'POST',
         path: '/api/crawl',
         body: {
-          url: controlValue('crawl-url-input').trim(),
+          url: controlValue('crawl-url-input').trim() || 'https://example.com/',
           maxPages: numberValue('crawl-max-pages', 10),
           maxDepth: numberValue('crawl-max-depth', 2),
           allowExternalLinks: document.getElementById('crawl-external').checked,
@@ -2401,7 +2431,7 @@
       return {
         method: 'POST',
         path: '/api/map',
-        body: { url: controlValue('map-url-input').trim(), limit: numberValue('map-limit', 1000) },
+        body: { url: controlValue('map-url-input').trim() || 'https://example.com/', limit: numberValue('map-limit', 1000) },
       };
     }
     if (view === 'batch') {
@@ -2409,7 +2439,7 @@
         .split('\n')
         .map((line) => line.trim())
         .filter((line) => line !== '');
-      return { method: 'POST', path: '/api/batch', body: { urls } };
+      return { method: 'POST', path: '/api/batch', body: { urls: urls.length > 0 ? urls : ['https://example.com/one', 'https://example.com/two'] } };
     }
     if (view === 'extract') {
       const fields = controlValue('extract-fields-input')
@@ -2422,7 +2452,7 @@
           method: 'POST',
           path: '/api/extract',
           body: {
-            url: controlValue('extract-url-input').trim(),
+            url: controlValue('extract-url-input').trim() || 'https://example.com/product',
             fields,
             ...(model ? { model } : {}),
           },
@@ -2437,7 +2467,7 @@
       return {
         method: 'POST',
         path: '/api/extract',
-        body: { url: controlValue('extract-url-input').trim(), schema },
+        body: { url: controlValue('extract-url-input').trim() || 'https://example.com/product', schema },
       };
     }
     if (view === 'endpoints') return { method: 'GET', path: '/api/openapi.json' };
@@ -2758,6 +2788,16 @@
     }
   }
 
+  // A shareable link pasted into an already open tab only changes
+  // the hash; restore from it then too, not only on first load.
+  window.addEventListener('hashchange', () => {
+    if (window.location.hash.startsWith('#playground=')) {
+      document.getElementById('tour').hidden = true;
+      restorePlaygroundState();
+      refreshPlaygroundTools();
+    }
+  });
+
   // --- Data sections: Jobs, Library, Monitors, Schedules ------------------
   //
   // Each section reads live server data when opened, and shows a
@@ -2901,7 +2941,9 @@
       }
       return [
         job.kind,
-        job.seedUrl || '(list of addresses)',
+        job.kind === 'batch'
+          ? job.progress.discovered + (job.progress.discovered === 1 ? ' address' : ' addresses')
+          : job.seedUrl || '(list of addresses)',
         job.status,
         job.progress.completed + ' of ' + job.progress.discovered + ' pages',
         whenText(job.createdAt),
@@ -2923,12 +2965,13 @@
       status.textContent = '';
       return;
     }
-    const heading = el('h3', 'Results: ' + job.kind + ' of ' + (job.seedUrl || 'a list of addresses'));
+    const heading = el('h3', 'Results: ' + job.kind + ' of ' + (job.kind === 'batch' ? 'a list of addresses' : job.seedUrl || 'a list of addresses'));
     detail.replaceChildren();
     detail.append(heading);
     const holder = el('div');
     detail.append(holder);
     showJobResults(holder, data);
+    (detail.querySelector('h3') || detail).scrollIntoView({ block: 'start' });
     status.textContent = 'Job ' + data.status + '.' + (data.note ? ' ' + data.note : '');
   }
 
@@ -3001,7 +3044,9 @@
         const text = await response.text();
         const htmlPre = el('pre', text);
         htmlPre.className = 'markdown';
-        detail.append(el('h3', 'Stored HTML'), htmlPre);
+        const htmlHeading = el('h3', 'Stored HTML');
+        detail.append(htmlHeading, htmlPre);
+        htmlHeading.scrollIntoView({ block: 'start' });
         htmlButton.textContent = 'Stored HTML shown below';
       } catch (error) {
         status.textContent = 'The stored HTML could not be read.';
@@ -3009,6 +3054,7 @@
       }
     });
     detail.append(htmlButton);
+    (detail.querySelector('h3') || detail).scrollIntoView({ block: 'start' });
     status.textContent = 'Showing the stored snapshot.';
   }
 
@@ -3046,7 +3092,7 @@
             smallButton('Delete', () => void deleteMonitor(monitor)),
           ]),
         ]);
-        output.append(dataTable(['Address', 'Checks', 'Times checked', 'Last checked', 'Actions'], rows));
+        output.append(dataTable(['Address', 'Check interval', 'Times checked', 'Last checked', 'Actions'], rows));
       }
       status.textContent = monitors.length === 0 ? '' : monitors.length + (monitors.length === 1 ? ' monitor.' : ' monitors.');
     } catch (error) {
@@ -3108,14 +3154,18 @@
       }
       detail.append(list);
     }
+    (detail.querySelector('h3') || detail).scrollIntoView({ block: 'start' });
     status.textContent = changes.length + (changes.length === 1 ? ' check recorded.' : ' checks recorded.');
   }
 
   async function deleteMonitor(monitor) {
     const status = document.getElementById('monitors-status');
-    const { ok } = await deleteJson('/api/monitors/' + monitor.id);
+    const { ok, data } = await deleteJson('/api/monitors/' + monitor.id);
+    const cascaded = ok && data && data.schedulesDeleted > 0
+      ? ' Its ' + data.schedulesDeleted + (data.schedulesDeleted === 1 ? ' schedule was' : ' schedules were') + ' deleted with it.'
+      : '';
     const message = ok
-      ? 'The monitor for ' + monitor.url + ' was deleted.'
+      ? 'The monitor for ' + monitor.url + ' was deleted.' + cascaded
       : 'The monitor could not be deleted.';
     await loadMonitors();
     status.textContent = message;
@@ -3126,7 +3176,7 @@
     const status = document.getElementById('monitors-status');
     const url = document.getElementById('monitor-url-input').value.trim();
     const minutes = Number(document.getElementById('monitor-interval-input').value) || 60;
-    if (!url) return;
+    if (!url) { status.textContent = 'Enter a page address first.'; return; }
     const { ok, data } = await postJson('/api/monitors', { url, intervalMs: minutes * 60000 });
     if (!ok) {
       if (!authPromptTook(data)) {
@@ -3217,6 +3267,14 @@
     await loadSchedules();
     status.textContent = message;
   }
+
+  function syncScheduleKind() {
+    const kind = document.getElementById('schedule-kind-input').value;
+    document.getElementById('schedule-url-input').disabled = kind !== 'crawl';
+    document.getElementById('schedule-monitor-input').disabled = kind !== 'monitor';
+  }
+  document.getElementById('schedule-kind-input').addEventListener('change', syncScheduleKind);
+  syncScheduleKind();
 
   document.getElementById('schedule-create-form').addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -3424,6 +3482,10 @@
     for (const box of document.querySelectorAll('input[name="scopes"]:checked')) {
       scopes.push(box.value);
     }
+    if (!document.getElementById('key-name-input').value.trim()) {
+      keysStatus.textContent = 'Give the key a name first.';
+      return;
+    }
     if (scopes.length === 0) {
       keysStatus.textContent = 'Give the key at least one scope.';
       return;
@@ -3526,7 +3588,7 @@
   } catch (error) {
     tourSeen = true;
   }
-  if (!tourSeen) showTour();
+  if (!tourSeen && !window.location.hash.startsWith('#playground=')) showTour();
 
   refreshSession();
   restorePlaygroundState();
