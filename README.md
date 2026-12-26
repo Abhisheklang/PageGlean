@@ -531,7 +531,13 @@ Output is the part a person would pipe onward: a scrape prints its markdown, a c
 
 The `sdk/` directory is a TypeScript client for the whole API: a `PageGlean` class with a typed method per endpoint (scrape, extract, pickPreview, compare, inferSchema, ask, entities, crawl and batch with polling, streaming, pause and resume, crawlScript, map, search, parse and parseRemote, speech, browserCapture and the browser profile methods, snapshots, recipes, monitors, schedules, the Quarry export, key management, and the OpenAPI document itself). A refused request throws `PageGleanError` with the server's error code, message and HTTP status.
 
-The SDK is not published to npm: publishing needs the operator's npm credentials, which are not part of this repository. The package builds to both ES modules and CommonJS, each with type declarations, carries the repository, homepage and licence metadata npm expects, and is ready to publish as `pageglean` (the name was free on npm when checked on 9 December 2026). Until it is published, install it from this repository. Build it once:
+The SDK is published to npm as `pageglean`. It builds to both ES modules and CommonJS, each with type declarations, and has no runtime dependencies. Install it with:
+
+```sh
+npm install pageglean
+```
+
+To build it from this repository instead, build it once:
 
 ```sh
 git clone https://github.com/Abhisheklang/PageGlean.git
@@ -562,7 +568,7 @@ Key management methods use a separate `adminToken` option, matching the server: 
 
 ## Python SDK
 
-The `sdk/python/` directory is a Python client with the same shape: a `PageGlean` class, one method per endpoint (snake_case names, the API's own field names in requests), plain dicts and lists back, and `PageGleanError` carrying the server's code, message and status. It uses only the standard library and runs on Python 3.9 or later. It is not published to PyPI, for the same credential reason as the npm package; install it from this repository with `pip install ./sdk/python`.
+The `sdk/python/` directory is a Python client with the same shape: a `PageGlean` class, one method per endpoint (snake_case names, the API's own field names in requests), plain dicts and lists back, and `PageGleanError` carrying the server's code, message and status. It uses only the standard library and runs on Python 3.9 or later. It is not published to PyPI; install it from this repository with `pip install ./sdk/python`.
 
 ```python
 import os
