@@ -89,6 +89,22 @@ describe('monitors', () => {
     expect(gone.status).toBe(404);
   });
 
+  it('refuses a second check started while one is already running', async () => {
+    const created = await postJson(app.baseUrl, '/api/monitors', {
+      url: `${fixtures.baseUrl}/watched`,
+      intervalMs: 60000,
+    });
+    const monitorId = created.json.monitor.id as string;
+    const [first, second] = await Promise.all([
+      postJson(app.baseUrl, `/api/monitors/${monitorId}/check`, {}),
+      postJson(app.baseUrl, `/api/monitors/${monitorId}/check`, {}),
+    ]);
+    expect([first.status, second.status].sort()).toEqual([200, 409]);
+    const changes = await getJson(`/api/monitors/${monitorId}/changes`);
+    expect(changes.json.count).toBe(1);
+    await fetch(`${app.baseUrl}/api/monitors/${monitorId}`, { method: 'DELETE' });
+  });
+
   it('refuses an interval below the documented minimum', async () => {
     const { status, json } = await postJson(app.baseUrl, '/api/monitors', {
       url: `${fixtures.baseUrl}/watched`,

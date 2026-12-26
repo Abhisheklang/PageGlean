@@ -64,7 +64,12 @@ export class MonitorService {
   private async tick(): Promise<void> {
     const now = Date.now();
     for (const monitor of await this.deps.store.listMonitors()) {
-      const last = monitor.lastCheckedAt ? Date.parse(monitor.lastCheckedAt) : 0;
+      // A monitor that has never been checked is due one interval
+      // after it was created, the same rule schedules use, so the
+      // timer never races a check run by hand right after creation.
+      const last = monitor.lastCheckedAt
+        ? Date.parse(monitor.lastCheckedAt)
+        : Date.parse(monitor.createdAt);
       if (now - last >= monitor.intervalMs) {
         void this.runCheck(monitor.id).catch(() => undefined);
       }
@@ -84,12 +89,15 @@ export class MonitorService {
     if (this.checking.has(monitorId)) {
       throw new ScrapeError('CHECK_IN_PROGRESS', 'A check of this monitor is already running. Wait for it to finish.', 409);
     }
-    const monitor = await this.deps.store.getMonitor(monitorId);
-    if (!monitor) {
-      throw new ScrapeError('MONITOR_NOT_FOUND', 'No monitor with that ID exists. List monitors with GET /api/monitors.', 404);
-    }
+    // Claim the monitor before the first await: claiming after it let
+    // two checks started together both pass the guard above and both
+    // record a change.
     this.checking.add(monitorId);
     try {
+      const monitor = await this.deps.store.getMonitor(monitorId);
+      if (!monitor) {
+        throw new ScrapeError('MONITOR_NOT_FOUND', 'No monitor with that ID exists. List monitors with GET /api/monitors.', 404);
+      }
       return await this.checkNow(monitor);
     } finally {
       this.checking.delete(monitorId);
@@ -175,12 +183,13 @@ export class MonitorService {
     if (this.runningSchedules.has(scheduleId)) {
       throw new ScrapeError('SCHEDULE_IN_PROGRESS', 'This schedule is already running. Wait for it to finish.', 409);
     }
-    const schedule = await this.deps.store.getSchedule(scheduleId);
-    if (!schedule) {
-      throw new ScrapeError('SCHEDULE_NOT_FOUND', 'No schedule with that ID exists. List schedules with GET /api/schedules.', 404);
-    }
+    // Claim before the first await, as in runCheck.
     this.runningSchedules.add(scheduleId);
     try {
+      const schedule = await this.deps.store.getSchedule(scheduleId);
+      if (!schedule) {
+        throw new ScrapeError('SCHEDULE_NOT_FOUND', 'No schedule with that ID exists. List schedules with GET /api/schedules.', 404);
+      }
       const startedAt = new Date().toISOString();
       const updated = await this.deps.store.updateSchedule(scheduleId, {
         lastRunAt: startedAt,
