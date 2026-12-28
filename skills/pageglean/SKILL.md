@@ -9,9 +9,8 @@ PageGlean turns web pages into clean markdown and structured data for LLM use. C
 
 ## Links
 
-- GitHub profile: https://github.com/Abhisheklang
+- Profile: https://github.com/Abhisheklang
 - Repository: https://github.com/Abhisheklang/PageGlean
-- Glama listing: https://glama.ai/mcp/servers/Abhisheklang/PageGlean
 
 ## Workflow
 
