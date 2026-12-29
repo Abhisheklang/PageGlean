@@ -13,7 +13,7 @@ import { ScrapeService } from '../src/scrape/service.js';
 
 // Scrapes a fixed set of public pages and exercises the crawl, map and
 // batch modes against real sites, writing the measured results to
-// docs/live-scrape-results.md. Every number in that file comes from a
+// data/live-scrape-results.md. Every number in that file comes from a
 // run of this script; nothing is typed in by hand. A page or mode that
 // fails is recorded as a failure with the error message, not dropped
 // from the list.
@@ -236,7 +236,7 @@ async function main(): Promise<void> {
     '',
   ];
 
-  const outPath = path.resolve(process.cwd(), 'docs', 'live-scrape-results.md');
+  const outPath = path.resolve(process.cwd(), 'data', 'live-scrape-results.md');
   await mkdir(path.dirname(outPath), { recursive: true });
   await writeFile(outPath, lines.join('\n'), 'utf8');
   console.log(`wrote ${outPath}`);

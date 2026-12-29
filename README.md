@@ -112,7 +112,7 @@ curl -X POST http://localhost:3000/api/scrape \
   -d '{"url": "https://en.wikipedia.org/wiki/Web_scraping"}'
 ```
 
-The response is JSON. The fields are described in the next section. A worked example with real output from a test run is in [docs/live-scrape-results.md](docs/live-scrape-results.md).
+The response is JSON. The fields are described in the next section.
 
 The body must be a JSON object with a url field and any of the options described below, at most 32 KB. Bodies with fields the API does not define are refused with a 400. Errors are JSON too, with a code, a message written for the person calling, and a request ID that matches the X-Request-Id response header.
 
@@ -681,7 +681,7 @@ npm test
 npm run build
 ```
 
-Tests run against a local fixture server, so they do not need the internet. The browser escalation test needs the Python Playwright setup described above. To repeat the live-site measurements in docs/live-scrape-results.md, run `npm run live-check`; it scrapes five public pages and exercises the crawl, map, batch, extract and compare modes against real sites.
+Tests run against a local fixture server, so they do not need the internet. The browser escalation test needs the Python Playwright setup described above. To run live-site measurements, run `npm run live-check`; it scrapes five public pages, exercises the crawl, map, batch, extract and compare modes against real sites, and writes the results to `data/live-scrape-results.md`.
 
 ## Licence
 
