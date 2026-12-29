@@ -1078,7 +1078,7 @@ export function buildOpenApiSpec(): Record<string, unknown> {
       title: 'PageGlean API',
       version: VERSION,
       description:
-        'PageGlean turns web pages into clean markdown and structured data. Data endpoints take a pg- API key when the server is started with PAGEGLEAN_REQUIRE_KEYS=1; on an open server the same endpoints answer without one. Errors share one shape: an error object with a code, a message written for the person calling, and the request ID.',
+        'Data endpoints take a pg- API key when the server is started with PAGEGLEAN_REQUIRE_KEYS=1; on an open server the same endpoints answer without one. Errors share one shape: an error object with a code, a message written for the person calling, and the request ID.',
     },
     paths,
     components: {

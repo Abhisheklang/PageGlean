@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "pageglean"
 version = "0.1.0"
-description = "Python client for a PageGlean server: scrape pages into clean markdown, extract structured data, crawl, batch, search, and manage monitors, schedules and API keys."
+description = "Python client for a PageGlean server: scrape, extract, crawl, batch, search, monitors, schedules and API keys."
 readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "Abhishek Kumar" }]

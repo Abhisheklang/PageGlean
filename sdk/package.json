@@ -1,6 +1,6 @@
 {
   "author": "Abhishek Kumar",
-  "description": "TypeScript client for a PageGlean server: scrape pages into clean markdown, extract structured data, crawl, batch, search, and manage monitors, schedules and API keys.",
+  "description": "TypeScript client for a PageGlean server: scrape, extract, crawl, batch, search, monitors, schedules and API keys.",
   "devDependencies": {
     "@types/node": "^24.19.4",
     "typescript": "^7.0.2",

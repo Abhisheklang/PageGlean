@@ -808,7 +808,7 @@
   // The Play heading names the active mode and says in one plain
   // sentence what it does, the way the console's screens are titled.
   const playHeads = {
-    scrape: ['Scrape', 'Turn one web page into clean markdown. Every result carries a receipt: time taken, engine used, and the token saving against the raw HTML.'],
+    scrape: ['Scrape', 'Read one web page as markdown, with a receipt for time, engine and token use.'],
     crawl: ['Crawl', 'Read a site page by page, following links from the starting address up to the depth and page count set. The job appears in Jobs while it runs, and its pages land there when it finishes.'],
     map: ['Map', 'List a site\u2019s addresses without reading the pages: the sitemap first, then a walk over the links, with duplicates removed and robots rules followed.'],
     batch: ['Batch', 'Read a list of addresses as one job. Each page comes back with its cleaned markdown, and the failures are named with their reasons.'],
@@ -3519,11 +3519,11 @@
   const tourSteps = [
     {
       title: 'Welcome to PageGlean',
-      text: 'PageGlean reads web pages and returns their main content as clean markdown, with a receipt showing how much text was kept and how many tokens the markdown uses compared with the raw page. This tour names the main things it can do and where the settings live.',
+      text: 'This tour names the main things PageGlean can do and where the settings live.',
     },
     {
       title: 'The core work',
-      text: 'Scrape reads one page. Crawl reads a site page by page, following links up to the depth and page count you set. Map lists a site\u2019s addresses without reading them. Batch reads a list of addresses as one job. Extract pulls named fields out of a page, against a schema you write, fields you pick from the page itself, or fields described in plain words.',
+      text: 'Scrape, Crawl, Map, Batch and Extract are the five modes in the Play section. Each screen says what it needs and what it returns.',
     },
     {
       title: 'The advanced work',

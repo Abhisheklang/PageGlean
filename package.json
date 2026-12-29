@@ -18,7 +18,7 @@
     "undici": "^7.30.5",
     "zod": "^4.6.7"
   },
-  "description": "PageGlean is a web scraping tool that turns web pages into clean markdown and structured data for people building with LLMs.",
+  "description": "Self-hosted scraping API, MCP server and CLI for turning pages and files into markdown.",
   "devDependencies": {
     "@types/compression": "^1.8.1",
     "@types/express": "^5.0.3",
