@@ -369,6 +369,8 @@ While a crawl or batch job runs, its results can be read as a stream instead of 
 
 ## MCP server
 
+[![Abhisheklang/PageGlean MCP server](https://glama.ai/mcp/servers/Abhisheklang/PageGlean/badges/score.svg)](https://glama.ai/mcp/servers/Abhisheklang/PageGlean)
+
 PageGlean also runs as an MCP server over stdio, for MCP clients such as editors and agent harnesses. It is a separate entry point with its own bin, `pageglean-mcp`; the web server does not start it and it opens no port. It exposes twenty-one tools that call the same core library in-process, under the same configuration and address policy as the web server: `scrape` (with the preset, page-control and output options), `extract`, `compare`, `infer_schema`, `crawl_start` (with the strategy field), `crawl_status`, `crawl_script`, `batch_start`, `batch_status`, `map`, `search` (with the provider, mode and filter fields), `parse` (uploaded content or a remote file URL), `speech`, `entities`, `recipes_list`, `monitors_list`, `schedules_list`, `snapshots_list`, `jobs_list`, `presets` and `usage_summary`. Crawl and batch jobs live in the MCP process's memory and end with it. The MCP server is stdio only; there is no remote MCP endpoint.
 
 PageGlean is also listed as a free skill on Agensi: [PageGlean: Clean Web Pages for LLM Work](https://www.agensi.io/skills/pageglean-clean-web-pages-for-llm-work).
